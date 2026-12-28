@@ -1,0 +1,191 @@
+const RESTORE: Bool;
+const CHANGED_ONLY: Bool;
+const AFTER_COMMIT: Bool;
+
+type Phase =
+    | Idle
+    | Patched
+    | Validated
+    | Ready
+    | Prepared
+    | Committed
+    | Reverted
+    | Failed
+
+struct Pipeline {
+    phase: Phase,
+    entity: 1..=2,
+    persisted: 1..=2,
+    changed: Bool,
+    outbox: Bool,
+    notified: Bool,
+    published: Bool,
+}
+
+impl Pipeline {
+    action start() -> Pipeline {
+        Pipeline {
+            phase: Idle,
+            entity: 1,
+            persisted: 1,
+            changed: false,
+            outbox: false,
+            notified: false,
+            published: false,
+        }
+    }
+
+    action unchanged(self) -> Pipeline {
+        require self.phase == Idle;
+        Self {
+            ..self,
+            phase: Ready,
+        }
+    }
+
+    action patch(self) -> Pipeline {
+        require self.phase == Idle;
+        Self {
+            ..self,
+            phase: Patched,
+            entity: 2,
+            changed: true,
+        }
+    }
+
+    action accept(self) -> Pipeline {
+        require self.phase == Patched;
+        Self {
+            ..self,
+            phase: Validated,
+        }
+    }
+
+    action reject(self) -> Pipeline {
+        require self.phase == Patched;
+        Self {
+            ..self,
+            phase: Reverted,
+            entity: if RESTORE { self.persisted } else { self.entity },
+            changed: false,
+        }
+    }
+
+    action save(self) -> Pipeline {
+        require self.phase == Validated;
+        Self {
+            ..self,
+            phase: Ready,
+        }
+    }
+
+    action enqueue(self) -> Pipeline {
+        require self.phase == Ready;
+        Self {
+            ..self,
+            phase: Prepared,
+            outbox: self.changed || !CHANGED_ONLY,
+        }
+    }
+
+    action commit(self) -> Pipeline {
+        require self.phase == Prepared;
+        Self {
+            ..self,
+            phase: Committed,
+            persisted: self.entity,
+        }
+    }
+
+    action fail(self) -> Pipeline {
+        require self.phase == Validated || self.phase == Ready || self.phase == Prepared;
+        Self {
+            ..self,
+            phase: Failed,
+            outbox: false,
+        }
+    }
+
+    action notify(self) -> Pipeline {
+        require self.outbox && !self.notified;
+        require self.phase == Committed || !AFTER_COMMIT;
+        Self {
+            ..self,
+            notified: true,
+        }
+    }
+
+    action publish(self) -> Pipeline {
+        require self.notified && !self.published;
+        Self {
+            ..self,
+            published: true,
+        }
+    }
+
+    action next(self) -> Pipeline {
+        any {
+            self.unchanged(),
+            self.patch(),
+            self.accept(),
+            self.reject(),
+            self.save(),
+            self.enqueue(),
+            self.commit(),
+            self.fail(),
+            self.notify(),
+            self.publish(),
+        }
+    }
+
+    fn done(self) -> Bool {
+        self.phase == Reverted
+        || self.phase == Failed
+        || (self.phase == Committed && (!self.changed || self.published))
+    }
+
+    fn no_dirty_entity_after_rollback(self) -> Bool {
+        self.phase != Reverted || self.entity == self.persisted
+    }
+
+    fn unchanged_is_silent(self) -> Bool {
+        self.changed || (!self.outbox && !self.notified && !self.published)
+    }
+
+    fn delivery_requires_commit(self) -> Bool {
+        (!self.notified && !self.published)
+        || (self.phase == Committed && self.outbox && self.persisted == 2 && self.notified)
+    }
+}
+
+model fixed {
+    const RESTORE = true;
+    const CHANGED_ONLY = true;
+    const AFTER_COMMIT = true;
+    init = Pipeline::start;
+    next = Pipeline::next;
+    terminal = Pipeline::done;
+    invariants = [
+        Pipeline::no_dirty_entity_after_rollback,
+        Pipeline::unchanged_is_silent,
+        Pipeline::delivery_requires_commit,
+    ];
+}
+
+model bug_missing_restore {
+    ..fixed;
+    const RESTORE = false;
+    expect = invariant(Pipeline::no_dirty_entity_after_rollback);
+}
+
+model bug_empty_event {
+    ..fixed;
+    const CHANGED_ONLY = false;
+    expect = invariant(Pipeline::unchanged_is_silent);
+}
+
+model bug_early_dispatch {
+    ..fixed;
+    const AFTER_COMMIT = false;
+    expect = invariant(Pipeline::delivery_requires_commit);
+}
