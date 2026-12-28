@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>Integrate ZenMapper with ZenValidation. Revalidate changed DTO properties and dependent rules, and roll back rejected patches.</Description>
+    <PackageTags>$(PackageTags);ZenValidation;validation;partial-update;PatchAndValidate</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ZenMapper/ZenMapper.csproj" />
+    <PackageReference Include="ZenValidation.Abstractions" Version="$(ZenValidationVersion)" />
+  </ItemGroup>
+</Project>

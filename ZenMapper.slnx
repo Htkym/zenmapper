@@ -3,9 +3,12 @@
   <Project Path="src/ZenMapper.Abstractions/ZenMapper.Abstractions.csproj" />
   <Project Path="src/ZenMapper.CodeFixes/ZenMapper.CodeFixes.csproj" />
   <Project Path="src/ZenMapper.SourceGenerator/ZenMapper.SourceGenerator.csproj" />
+  <Project Path="src/ZenMapper.Zendiator/ZenMapper.Zendiator.csproj" />
+  <Project Path="src/ZenMapper.ZenValidation/ZenMapper.ZenValidation.csproj" />
   <Project Path="tests/ZenMapper.Allocation.Tests/ZenMapper.Allocation.Tests.csproj" />
   <Project Path="tests/ZenMapper.CodeFixes.Tests/ZenMapper.CodeFixes.Tests.csproj" />
   <Project Path="tests/ZenMapper.EntityFrameworkCore.Tests/ZenMapper.EntityFrameworkCore.Tests.csproj" />
   <Project Path="tests/ZenMapper.Generator.Tests/ZenMapper.Generator.Tests.csproj" />
+  <Project Path="tests/ZenMapper.Integration.Tests/ZenMapper.Integration.Tests.csproj" />
   <Project Path="tests/ZenMapper.Tests/ZenMapper.Tests.csproj" />
 </Solution>

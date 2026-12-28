@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>Map Zendiator responses and IAsyncEnumerable streams using ZenMapper. Resolve typed object maps through dependency injection in .NET applications.</Description>
+    <PackageTags>$(PackageTags);Zendiator;mediator;CQRS;dependency-injection;IAsyncEnumerable</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ZenMapper/ZenMapper.csproj" />
+    <PackageReference Include="Zendiator" Version="$(ZendiatorVersion)" PrivateAssets="none" />
+    <Compile Remove="buildTransitive/ZenMapperModule.cs" />
+    <None Include="buildTransitive/ZenMapperModule.cs" Pack="true" PackagePath="buildTransitive/" />
+    <None Include="buildTransitive/ZenMapper.Zendiator.props" Pack="true" PackagePath="buildTransitive/ZenMapper.Zendiator.props" />
+  </ItemGroup>
+</Project>
