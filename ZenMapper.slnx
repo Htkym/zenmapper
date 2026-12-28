@@ -11,4 +11,6 @@
   <Project Path="tests/ZenMapper.Generator.Tests/ZenMapper.Generator.Tests.csproj" />
   <Project Path="tests/ZenMapper.Integration.Tests/ZenMapper.Integration.Tests.csproj" />
   <Project Path="tests/ZenMapper.Tests/ZenMapper.Tests.csproj" />
+  <Project Path="samples/ZenMapper.AotSmoke/ZenMapper.AotSmoke.csproj" />
+  <Project Path="benchmarks/ZenMapper.Benchmarks/ZenMapper.Benchmarks.csproj" />
 </Solution>
