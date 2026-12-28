@@ -1,0 +1,20 @@
+# ZenMapper
+
+> ZenMapper is a C# object mapper for .NET 10 and .NET 11 with Native AOT support. A Roslyn source generator creates typed DTO mappings from AutoMapper-style Profile and CreateMap rules. Install the ZenMapper NuGet package in the project that defines those profiles.
+
+## Start here
+
+- [Install ZenMapper, map an order and compare .NET object mappers](https://raw.githubusercontent.com/Htkym/zenmapper/main/README.md)
+- [日本語の導入手順と性能比較](https://raw.githubusercontent.com/Htkym/zenmapper/main/README.ja.md)
+- [Mapping rules and diagnostics](https://raw.githubusercontent.com/Htkym/zenmapper/main/docs/mapping.md) covers constructors, nulls, nested DTOs, IMapper, PatchValue, TryMap, EF Core ProjectTo and fixes for ZMAP0001 through ZMAP0014.
+- [Migrate from AutoMapper](https://raw.githubusercontent.com/Htkym/zenmapper/main/docs/migration.md) explains the Roslyn code fixes and the rules to review.
+- [Performance and allocations](https://raw.githubusercontent.com/Htkym/zenmapper/main/docs/performance.md) explains when to reuse objects, use spans or project a query.
+
+## Packages and examples
+
+- [ZenMapper.Abstractions](https://raw.githubusercontent.com/Htkym/zenmapper/main/src/ZenMapper.Abstractions/README.md) shares contracts and patch models with domain projects.
+- [ZenMapper](https://raw.githubusercontent.com/Htkym/zenmapper/main/src/ZenMapper/README.md) runs on its own. Use either or both optional adapters below.
+- [ZenMapper.ZenValidation](https://raw.githubusercontent.com/Htkym/zenmapper/main/src/ZenMapper.ZenValidation/README.md) supports ZenValidation 0.2.0 for incremental validation and rollback.
+- [ZenMapper.Zendiator](https://raw.githubusercontent.com/Htkym/zenmapper/main/src/ZenMapper.Zendiator/README.md) supports Zendiator 2.1.0 for mediator responses, async streams and MapFailed.
+- [Use both adapters](https://raw.githubusercontent.com/Htkym/zenmapper/main/docs/integrations.md) covers DI, validation middleware, HTTP 400 errors, cascaded messages and transaction boundaries.
+- [Native AOT example](https://github.com/Htkym/zenmapper/tree/main/samples/ZenMapper.AotSmoke) demonstrates mapping and JSON patch handling.

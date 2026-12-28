@@ -22,5 +22,38 @@ jobs:
           dotnet-version: 10.0.x
       - name: Restore and build
         run: dotnet build ZenMapper.slnx -c Release
+      - name: Verify formatting
+        run: dotnet format ZenMapper.slnx --verify-no-changes --no-restore
       - name: Run tests
         run: dotnet test --solution ZenMapper.slnx -c Release --no-build
+      - name: Check benchmark outputs and allocation budgets
+        run: |
+          for tfm in net10.0 net11.0; do
+            dll="benchmarks/ZenMapper.Benchmarks/bin/Release/$tfm/ZenMapper.Benchmarks.dll"
+            dotnet "$dll" --validate-only
+            dotnet "$dll" --allocations
+          done
+      - name: Pack .NET 10 and .NET 11 libraries and portable symbols
+        run: dotnet pack ZenMapper.slnx -c Release --no-build -o artifacts/packages
+      - name: Test packaged consumers and Native AOT on .NET 10 and .NET 11
+        env:
+          ZenMapperPackageFeed: ${{ github.workspace }}/artifacts/packages
+          NUGET_PACKAGES: ${{ runner.temp }}/zenmapper-packages
+        run: |
+          dotnet test --project tests/ZenMapper.Integration.Tests/ZenMapper.Integration.Tests.csproj -c Release
+          dotnet test --project tests/ZenMapper.CodeFixes.Tests/ZenMapper.CodeFixes.Tests.csproj -c Release
+          pwsh -NoProfile -File ./scripts/Test-NativeAot.ps1 -RuntimeIdentifier linux-x64
+      - name: Check package identities, dependencies, assets and restored bytes
+        id: packages
+        shell: pwsh
+        run: ./scripts/Test-Packages.ps1 -Commit $env:GITHUB_SHA -RestoredPackages "$env:RUNNER_TEMP/zenmapper-packages"
+      - name: Store the tested main packages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: nuget-v${{ steps.packages.outputs.version }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            artifacts/packages/*.nupkg
+            artifacts/packages/*.snupkg
+            artifacts/packages/SHA256SUMS
+          if-no-files-found: error
