@@ -2,12 +2,14 @@ using System.Runtime.CompilerServices;
 
 namespace ZenMapper.Internal;
 
+/// <summary>Assigns process-local IDs to immutable blocks of mapping error metadata.</summary>
 public static class MapErrorDescriptorRegistry
 {
     private static readonly Lock Gate = new();
     private static MapErrorDescriptor[] s_items = CreateInitial();
     private static int s_count = 1;
 
+    /// <summary>Provides a shared resolver for lazy results.</summary>
     public static readonly Func<int, MapErrorDescriptor> ResolveDelegate = Get;
 
     private static MapErrorDescriptor[] CreateInitial()
@@ -17,6 +19,7 @@ public static class MapErrorDescriptorRegistry
         return arr;
     }
 
+    /// <summary>Returns the first ID in the registered block. Zero denotes an empty block.</summary>
     public static int RegisterBlock(ReadOnlySpan<MapErrorDescriptor> descriptors)
     {
         if (descriptors.IsEmpty) return 0;
@@ -40,6 +43,7 @@ public static class MapErrorDescriptorRegistry
         }
     }
 
+    /// <summary>Resolves a previously registered descriptor ID.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static MapErrorDescriptor Get(int descriptorId) => (uint)descriptorId < (uint)Volatile.Read(ref s_count)
         ? s_items[descriptorId] : throw new ArgumentOutOfRangeException(nameof(descriptorId));

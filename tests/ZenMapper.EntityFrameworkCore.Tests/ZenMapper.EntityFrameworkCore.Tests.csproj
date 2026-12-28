@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/ZenMapper/ZenMapper.csproj" />
+    <ProjectReference Include="../../src/ZenMapper.SourceGenerator/ZenMapper.SourceGenerator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" Condition="'$(TargetFramework)' == 'net10.0'" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="11.0.1" Condition="'$(TargetFramework)' == 'net11.0'" />
+  </ItemGroup>
+  <PropertyGroup>
+    <ZenMapperEmitPlan>true</ZenMapperEmitPlan>
+  </PropertyGroup>
+  <Import Project="../../src/ZenMapper/buildTransitive/ZenMapper.props" />
+  <Import Project="../../src/ZenMapper/buildTransitive/ZenMapper.targets" />
+</Project>

@@ -1,6 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <ZenMapperEmitPlan>true</ZenMapperEmitPlan>
+  </PropertyGroup>
+  <Import Project="../../src/ZenMapper/buildTransitive/ZenMapper.props" />
+  <Import Project="../../src/ZenMapper/buildTransitive/ZenMapper.targets" />
+  <Target Name="CopyZenMapperTestPlan" AfterTargets="WriteZenMapperPlan">
+    <Copy SourceFiles="$(_ZenMapperReport)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true">
+      <Output TaskParameter="CopiedFiles" ItemName="FileWrites" />
+    </Copy>
+  </Target>
   <ItemGroup>
     <ProjectReference Include="../../src/ZenMapper/ZenMapper.csproj" />
+    <ProjectReference Include="../../src/ZenMapper.SourceGenerator/ZenMapper.SourceGenerator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <PackageReference Include="CsCheck" Version="5.0.2" />
   </ItemGroup>
 </Project>

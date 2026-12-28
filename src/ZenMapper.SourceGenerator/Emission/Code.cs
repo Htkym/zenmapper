@@ -7,7 +7,9 @@ internal sealed class Code
 {
     private readonly StringBuilder text = new();
     private int depth;
-    public const string Inline = "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]";
+    private const string MethodImpl = "global::System.Runtime.CompilerServices.MethodImpl";
+    public const string Inline = $"[{MethodImpl}({MethodImpl}Options.AggressiveInlining)]";
+    public const string OptimizeAndInline = $"[{MethodImpl}({MethodImpl}Options.AggressiveInlining | {MethodImpl}Options.AggressiveOptimization)]";
 
     public Code(string ns, EquatableArray<string> imports = default)
     {
