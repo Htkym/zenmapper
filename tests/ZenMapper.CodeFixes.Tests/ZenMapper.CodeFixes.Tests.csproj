@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup Condition="'$(ZenMapperPackageFeed)' == ''">
+    <ProjectReference Include="../../src/ZenMapper/ZenMapper.csproj" />
+    <ProjectReference Include="../../src/ZenMapper.SourceGenerator/ZenMapper.SourceGenerator.csproj" />
+    <ProjectReference Include="../../src/ZenMapper.CodeFixes/ZenMapper.CodeFixes.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ZenMapperPackageFeed)' != ''">
+    <PackageReference Include="ZenMapper" Version="[$(Version)]" GeneratePathProperty="true" />
+    <Reference Include="ZenMapper.SourceGenerator" HintPath="$(PkgZenMapper)/analyzers/dotnet/cs/ZenMapper.SourceGenerator.dll" />
+    <Reference Include="ZenMapper.CodeFixes" HintPath="$(PkgZenMapper)/analyzers/dotnet/cs/ZenMapper.CodeFixes.dll" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="4.14.0" />
+    <PackageReference Include="AutoMapper" Version="17.0.0" PrivateAssets="all" />
+  </ItemGroup>
+</Project>
