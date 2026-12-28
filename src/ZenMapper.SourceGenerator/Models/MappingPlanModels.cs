@@ -1,0 +1,55 @@
+using System.Collections.Immutable;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Text;
+
+namespace ZenMapper.SourceGenerator;
+
+internal sealed record Site(string Path, int Start, int Length)
+{
+    public static Site Of(SyntaxNode node) => new(node.SyntaxTree.FilePath, node.SpanStart, node.Span.Length);
+}
+
+internal sealed record Issue(int Number, Site Site, string Message, string? Member = null)
+{
+    public Diagnostic Create(SyntaxTree tree) => Diagnostic.Create(Diagnostics.Get(Number),
+        Location.Create(tree, new TextSpan(Site.Start, Site.Length)),
+        Member == null ? null : ImmutableDictionary<string, string?>.Empty.Add("Member", Member), Message);
+}
+
+internal sealed record Pair(string Source, string Target);
+
+internal sealed record ProfilePlan(string Namespace, string Name, bool Public, EquatableArray<string> Imports,
+    EquatableArray<TypeMapPlanModel> Maps, EquatableArray<Issue> Issues)
+{
+    public string FullName => "global::" + (Namespace == "" ? "" : Namespace + ".") + Name;
+}
+
+internal sealed record CompositionPlanModel(string Namespace, string Name, bool Public, EquatableArray<string> Profiles, Site Site);
+
+internal sealed record TypeMapPlanModel(
+    Site Site, Pair Pair, string SourceName, string TargetName, bool ValueSource, bool ValueTarget,
+    bool Public, bool Abstract, bool CanUpdate, bool Patch, bool TryMap, bool Projection, bool Deep, bool Strict,
+    string? Construct, string? Convert, string? Converter, string? TryConverter,
+    string? Before, string? After, Pair? Base, EquatableArray<Pair> Includes,
+    EquatableArray<string> Members, EquatableArray<MemberBindingPlan> Bindings, bool Synthetic = false)
+{
+    public string Source => Pair.Source;
+    public string Target => Pair.Target;
+}
+
+internal enum BindingKind
+{
+    Direct, Flattened, Custom, Ignored, Resolver, Nested, Array, List, Enumerable, Dictionary, CopyCollection, Parse, Numeric, Missing
+}
+
+internal sealed record MemberBindingPlan(
+    int Bit, string Name, string Type, string Underlying, bool Nullable, bool ValueType, bool Writable,
+    bool InitOnly, bool Required, int Argument, bool Explicit, BindingKind Kind, string Expression,
+    string Projection, string? Precondition = null, string? Condition = null, string? Fallback = null,
+    string? PatchType = null, string? Service = null, Pair? Nested = null, bool SourceNullable = false,
+    string? Parse = null, string? ErrorCode = null, bool Sensitive = false);
+
+internal sealed record Candidate(ProfilePlan? Profile, CompositionPlanModel? Composition, EquatableArray<Issue> Issues);
+
+internal sealed record OutputFile(string Name, string Text);
+internal sealed record Output(EquatableArray<OutputFile> Files, EquatableArray<Issue> Issues);
