@@ -20,6 +20,13 @@ internal static partial class CompositionMapperEmitter
             interfaces.Add("global::ZenMapper.ITypedBufferMapper" + pair);
             interfaces.Add($"global::ZenMapper.ITypedMapper<List<{m.Source}>, List<{m.Target}>>");
             interfaces.Add($"global::ZenMapper.ITypedMapper<{m.Source}[], {m.Target}[]>");
+            if (m.Patch)
+            {
+                interfaces.Add("global::ZenMapper.ITypedPatcher" + pair);
+                interfaces.Add("global::ZenMapper.IGuardedPatcher" + pair);
+            }
+            if (m.Projection) interfaces.Add("global::ZenMapper.ITypedProjector" + pair);
+            if (m.TryMap) interfaces.Add("global::ZenMapper.ITypedFallibleMapper" + pair);
             if (m.CanUpdate) interfaces.Add("global::ZenMapper.ITypedUpdater" + pair);
         }
         var ctor = services.Count == 0 ? "" : "(" + string.Join(", ", services.Select((type, i) => $"{type} service{i}")) + ")";
@@ -31,16 +38,45 @@ internal static partial class CompositionMapperEmitter
             var t = r.Map.Target;
             var args = string.Concat(r.Services.Select(svc => ", service" + services.IndexOf(svc)));
             var method = r.Prefix + "MapTo" + r.Name;
-            code.Line(Code.Inline);
-            code.Line($"{t} global::ZenMapper.ITypedMapper<{s}, {t}>.Map(in {s} source) => {method}(in source{args});");
-            code.Line($"List<{t}> global::ZenMapper.ITypedMapper<List<{s}>, List<{t}>>.Map(in List<{s}> source) => {method}List(source{args});");
-            code.Line($"{t}[] global::ZenMapper.ITypedMapper<{s}[], {t}[]>.Map(in {s}[] source) => {method}Array(source{args});");
+            void EmitCreate(string from, string to, string call, bool valueDestination = false)
+            {
+                var contract = $"global::ZenMapper.ITypedMapper<{from}, {to}>";
+                code.Line(Code.Inline);
+                code.Line($"{to} {contract}.Map(in {from} source) => {call};");
+                if (valueDestination) return;
+                code.Line(Code.Inline);
+                code.Line($"{to} {contract}.MapExact(in {from} source, global::System.Type destinationType) => destinationType == typeof({to}) ? {call} : throw Missing<{from}>(destinationType);");
+            }
+            EmitCreate(s, t, $"{method}(source{args})", r.Map.ValueTarget);
+            EmitCreate($"List<{s}>", $"List<{t}>", $"{method}List(source{args})");
+            EmitCreate($"{s}[]", $"{t}[]", $"{method}Array(source{args})");
             code.Line($"void global::ZenMapper.ITypedBufferMapper<{s}, {t}>.MapInto(ReadOnlySpan<{s}> source, Span<{t}> destination) => {r.Prefix}MapIntoSpan(source, destination{args});");
+            if (r.Map.Projection)
+                code.Line($"static global::System.Linq.Expressions.Expression<Func<{s}, {t}>> global::ZenMapper.ITypedProjector<{s}, {t}>.Projection => {r.Prefix}{r.Map.SourceName}To{r.Name}Projection;");
+            if (r.Map.TryMap)
+                code.Line($"global::ZenMapper.MapResult<{t}> global::ZenMapper.ITypedFallibleMapper<{s}, {t}>.TryMap(in {s} source) => {r.Prefix}TryMapTo{r.Name}(in source{args});");
+            if (r.Map.Patch)
+            {
+                var guarded = $"global::ZenMapper.IGuardedPatcher<{s}, {t}>";
+                var table = r.Owner.FullName.Substring(0, r.Owner.FullName.Length - r.Owner.Name.Length) + r.Name + "Members";
+                code.Line($"global::ZenMapper.PatchResult<{t}> global::ZenMapper.ITypedPatcher<{s}, {t}>.Patch(in {s} source, {t} destination) => {r.Prefix}Patch{r.Name}(in source, destination{args});");
+                code.Line($"global::ZenMapper.PatchResult<{t}> {guarded}.Patch<TGuard>(in {s} source, {t} destination, ref TGuard guard) => {r.Prefix}Patch{r.Name}(in source, destination, ref guard{args});");
+                code.Line($"bool {guarded}.TryGetMemberName(ushort memberId, [global::System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? memberName) => {table}.TryGetMemberName(memberId, out memberName);");
+            }
             if (r.Map.CanUpdate)
-                code.Line($"void global::ZenMapper.ITypedUpdater<{s}, {t}>.MapInto(in {s} source, {t} destination) => {r.Prefix}MapInto{r.Name}(in source, destination{args});");
+            {
+                var update = $"global::ZenMapper.ITypedUpdater<{s}, {t}>";
+                var call = $"{r.Prefix}MapInto{r.Name}(source, destination{args});";
+                code.Line($"void {update}.MapInto(in {s} source, {t} destination) => {call}");
+                code.Line(Code.Inline);
+                code.Open($"void {update}.MapIntoExact(in {s} source, {t} destination, global::System.Type destinationType)");
+                code.Line($"if (destinationType != typeof({t})) throw Missing<{s}>(destinationType);");
+                code.Line(call);
+                code.Close();
+            }
         }
         code.Line(Code.Inline);
-        code.Line("public D Map<S, D>(in S source) => this is global::ZenMapper.ITypedMapper<S, D> typed ? typed.Map(in source) : throw Missing<S, D>();");
+        code.Line("public D Map<S, D>(in S source) => ((global::ZenMapper.IMapper)this).Map<S, D>(in source);");
         code.Open("public D Map<D>(object source)");
         code.Line("ArgumentNullException.ThrowIfNull(source);");
         for (var i = 0; i < routes.Length; i++)
@@ -54,19 +90,20 @@ internal static partial class CompositionMapperEmitter
         code.Line("throw new InvalidOperationException($\"No mapping from {source.GetType()} to {typeof(D)}.\");");
         code.Close();
         code.Line(Code.Inline);
-        code.Open("public void MapInto<S, D>(in S source, D destination)");
-        code.Line("if (this is global::ZenMapper.ITypedUpdater<S, D> typed) typed.MapInto(in source, destination); else throw Missing<S, D>();");
-        code.Close();
-        code.Open("public void MapInto<S, D>(ReadOnlySpan<S> source, Span<D> destination)");
-        code.Line("if (this is global::ZenMapper.ITypedBufferMapper<S, D> typed) typed.MapInto(source, destination); else throw Missing<S, D>();");
-        code.Close();
-        code.Line("public global::ZenMapper.PatchResult<D> Patch<S, D>(in S source, D destination) => this is global::ZenMapper.ITypedPatcher<S, D> patcher ? patcher.Patch(in source, destination) : throw Missing<S, D>();");
-        code.Line("public global::ZenMapper.MapResult<D> TryMap<S, D>(in S source) => this is global::ZenMapper.ITypedFallibleMapper<S, D> mapper ? mapper.TryMap(in source) : throw Missing<S, D>();");
+        code.Line("public void MapInto<S, D>(in S source, D destination) => ((global::ZenMapper.IMapper)this).MapInto<S, D>(in source, destination);");
+        code.Line("public void MapInto<S, D>(ReadOnlySpan<S> source, Span<D> destination) => ((global::ZenMapper.IMapper)this).MapInto<S, D>(source, destination);");
+        code.Line("public global::ZenMapper.PatchResult<D> Patch<S, D>(in S source, D destination) => ((global::ZenMapper.IMapper)this).Patch<S, D>(in source, destination);");
+        code.Line("public global::ZenMapper.MapResult<D> TryMap<S, D>(in S source) => ((global::ZenMapper.IMapper)this).TryMap<S, D>(in source);");
         code.Open("public IQueryable<D> ProjectTo<S, D>(IQueryable<S> query)");
         code.Line("ArgumentNullException.ThrowIfNull(query);");
-        code.Line("throw Missing<S, D>();");
+        foreach (var r in routes.Where(r => r.Map.Projection))
+        {
+            var m = r.Map;
+            code.Line($"if (typeof(S) == typeof({m.Source}) && typeof(D) == typeof({m.Target})) return (IQueryable<D>)(object)((IQueryable<{m.Source}>)(object)query).Select({r.Prefix}{m.SourceName}To{r.Name}Projection);");
+        }
+        code.Line("throw Missing<S>(typeof(D));");
         code.Close();
-        code.Line("private static Exception Missing<S, D>() => new InvalidOperationException($\"No registered mapping for this operation from {typeof(S)} to {typeof(D)}.\");");
+        code.Line("private static Exception Missing<S>(global::System.Type destinationType) => new InvalidOperationException($\"No registered mapping for this operation from {typeof(S)} to {destinationType}.\");");
         code.Close();
 
         var extension = name == "AppZenMapper" ? "AddZenMapper" : "Add" + name;

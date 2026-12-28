@@ -16,7 +16,9 @@ public sealed class ZenMapperIncrementalGenerator : IIncrementalGenerator
         var candidates = context.SyntaxProvider.CreateSyntaxProvider(
             static (node, _) => node is ClassDeclarationSyntax c && (c.BaseList != null || c.AttributeLists.Count != 0),
             ProfileSyntaxParser.Read).Where(static c => c != null).Select(static (c, _) => c!).WithTrackingName("Profiles");
-        var plan = candidates.Collect().Select(static (items, _) => MappingGraph.Build(items)).WithTrackingName("MappingPlan");
+        var audit = context.AnalyzerConfigOptionsProvider.Select(static (options, _) =>
+            options.GlobalOptions.TryGetValue("build_property.ZenMapperEmitPlan", out var value) && bool.TryParse(value, out var enabled) && enabled);
+        var plan = candidates.Collect().Combine(audit).Select(static (input, _) => MappingGraph.Build(input.Left, input.Right)).WithTrackingName("MappingPlan");
         var files = plan.SelectMany(static (p, _) => p.Files.AsImmutableArray()).WithTrackingName("GeneratedMaps");
         context.RegisterSourceOutput(files, static (ctx, file) => ctx.AddSource(file.Name, SourceText.From(file.Text, Encoding.UTF8)));
         var diagnostics = plan.SelectMany(static (p, _) => p.Issues.AsImmutableArray()).Combine(context.CompilationProvider);
@@ -34,6 +36,9 @@ internal sealed class Route(ProfilePlan owner, TypeMapPlanModel map)
     public TypeMapPlanModel Map = map;
     public readonly Dictionary<Pair, Route> Dependencies = [];
     public readonly List<string> Services = [];
+    public bool QualifyProjector;
+    public bool HasFailures;
+    public bool NestedFailure(MemberBindingPlan binding) => binding.Nested != null && Dependencies[binding.Nested].HasFailures;
     public string Prefix => Owner.FullName + "Maps.";
     public string Name => Map.TargetName;
     public string Parameters => string.Concat(Services.Select((type, i) => $", {type} service{i}"));
@@ -50,16 +55,20 @@ internal sealed class MappingGraph
     private readonly HashSet<Route> complete = [];
     private readonly HashSet<Route> active = [];
 
-    public static Output Build(ImmutableArray<Candidate> items) => new MappingGraph().Generate(items);
+    public static Output Build(ImmutableArray<Candidate> items, bool audit) => new MappingGraph().Generate(items, audit);
 
-    private Output Generate(ImmutableArray<Candidate> items)
+    private Output Generate(ImmutableArray<Candidate> items, bool audit)
     {
         var profiles = items.Select(i => i.Profile).OfType<ProfilePlan>().ToArray();
         var configs = items.Select(i => i.Composition).OfType<CompositionPlanModel>().ToList();
         foreach (var item in items) issues.AddRange(item.Issues.AsImmutableArray());
         foreach (var p in profiles) issues.AddRange(p.Issues.AsImmutableArray());
         var routes = profiles.SelectMany(p => p.Maps.AsImmutableArray().Select(m => new Route(p, m))).ToArray();
-        if (routes.Length == 0) return new(default, issues.ToArray());
+        if (routes.Length == 0)
+        {
+            if (audit) files.Add(PlanMarkdownEmitter.Emit(routes));
+            return new(files.ToArray(), issues.ToArray());
+        }
         if (configs.Count == 0)
             configs.Add(new(profiles[0].Namespace, "AppZenMapper", profiles.All(p => p.Public), default, routes[0].Map.Site));
         var groups = configs.Select(c => (Config: c, Routes: routes.Where(r => c.Profiles.Length == 0 ||
@@ -82,17 +91,25 @@ internal sealed class MappingGraph
                 if (route.Dependencies.Values.Any(r => !group.Routes.Contains(r)))
                     issues.Add(new(3, route.Map.Site, $"Register all nested maps in '{group.Config.Name}'."));
         if (HasErrors()) return new(default, issues.ToArray());
+        foreach (var group in routes.Where(r => r.Map.Projection).GroupBy(r => (r.Owner.Namespace, r.Map.SourceName, r.Map.TargetName)))
+            if (group.Count() > 1) foreach (var r in group) r.QualifyProjector = true;
         foreach (var profile in profiles)
         {
             var owned = routes.Where(r => r.Owner == profile).ToArray();
             if (owned.Length > 0)
                 files.Add(new(profile.FullName.Substring(8) + "Maps.g.cs", DirectMapEmitter.Emit(profile, owned)));
         }
+        foreach (var table in routes.Where(r => r.Map.Patch).GroupBy(r => (r.Owner.Namespace, r.Map.Target)))
+        {
+            var route = table.First();
+            files.Add(new(route.Owner.Namespace + "." + route.Name + "Members.g.cs", DirectMapEmitter.EmitMembers(route)));
+        }
         foreach (var (config, selected) in groups)
         {
             if (selected.Length != 0)
                 files.Add(new(config.Namespace + "." + config.Name + ".g.cs", CompositionMapperEmitter.Emit(config, selected.GroupBy(r => r.Map.Pair).Select(g => g.OrderBy(r => r.Map.Synthetic).First()).ToArray())));
         }
+        if (audit) files.Add(PlanMarkdownEmitter.Emit(routes));
         return new(files.ToArray(), issues.ToArray());
     }
 
@@ -124,12 +141,22 @@ internal sealed class MappingGraph
         {
             if (parent.Map.Base != null) Resolve(parent, scope);
             var inherited = parent.Map.Bindings.AsImmutableArray().Where(b => b.Explicit).ToDictionary(b => b.Name);
-            var merged = m.Bindings.AsImmutableArray().Select(b => !b.Explicit && inherited.TryGetValue(b.Name, out var rule)
-                ? rule with { Bit = b.Bit, Argument = b.Argument, Writable = b.Writable, InitOnly = b.InitOnly, Required = b.Required } : b).ToArray();
+            var merged = m.Bindings.AsImmutableArray().Select(b =>
+            {
+                if (b.Explicit || !inherited.TryGetValue(b.Name, out var rule)) return b;
+                if (m.Projection && !parent.Map.Projection && rule.Kind == BindingKind.Custom)
+                    issues.Add(new(7, m.Site, $"Enable projection on the base map to inherit '{b.Name}'."));
+                if (!m.TryMap && rule.ErrorCode != null)
+                    issues.Add(new(2, m.Site, $"Enable TryMap on the derived map to inherit '{b.Name}'."));
+                return rule with { Bit = b.Bit, Argument = b.Argument, Writable = b.Writable, InitOnly = b.InitOnly, Required = b.Required };
+            }).ToArray();
             route.Map = m = m with { Bindings = merged };
         }
         foreach (var b in m.Bindings)
         {
+            if (m.Projection && (b.Condition != null || b.Precondition != null || b.Service != null || b.ErrorCode != null ||
+                b.PatchType != null || b.Kind == BindingKind.CopyCollection || b.Argument >= 0 && b.Required))
+                issues.Add(new(7, m.Site, $"'{b.Name}' cannot be projected with the same semantics."));
             if (b.Kind == BindingKind.Missing)
             {
                 var canIgnore = !b.Explicit && b.Writable && !b.Required && b.Argument < 0;
@@ -140,15 +167,33 @@ internal sealed class MappingGraph
             if (b.Nested != null && Find(b.Nested) is { } child)
             {
                 Resolve(child, scope);
+                if (child.HasFailures)
+                {
+                    route.HasFailures = true;
+                    if (m.TryMap && (b.Kind != BindingKind.Nested || !child.Map.TryMap || b.PatchType != null ||
+                        b.Condition != null || b.Precondition != null || b.Fallback != null))
+                        issues.Add(new(2, m.Site, $"Use an unconditional nested TryMap for '{b.Name}'."));
+                    if (m.Patch && !m.TryMap)
+                        issues.Add(new(8, m.Site, $"Enable TryMap to check '{b.Name}' before patching."));
+                }
                 if (m.Projection && (!child.Map.Projection || b.Kind != BindingKind.Nested))
                     issues.Add(new(7, m.Site, $"Nested projection requires a projectable object mapping for '{b.Name}'."));
             }
             if (b.Service != null) AddService(b.Service);
+            if (b.ErrorCode != null) route.HasFailures = true;
         }
         foreach (var key in m.Includes)
-            if (Find(key) is { } child) Resolve(child, scope);
+        {
+            if (Find(key) is not { } child) continue;
+            Resolve(child, scope);
+            route.HasFailures |= child.HasFailures;
+        }
         if (m.Converter != null) AddService(m.Converter);
-        if (m.TryConverter != null) AddService(m.TryConverter);
+        if (m.TryConverter != null)
+        {
+            AddService(m.TryConverter);
+            route.HasFailures = true;
+        }
 
         void AddService(string type)
         {

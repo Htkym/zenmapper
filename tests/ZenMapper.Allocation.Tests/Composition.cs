@@ -4,6 +4,7 @@ namespace ZenMapper.Allocation.Tests.Composition;
 
 public class Input { public int Amount { get; set; } }
 public class Output { public int Amount { get; set; } }
+public sealed class ExtendedOutput : Output;
 public sealed class Positive : Profile
 {
     public Positive() => CreateMap<Input, Output>()
@@ -30,6 +31,46 @@ public sealed partial class InvertingMapper;
 
 public sealed class CompositionTests
 {
+    private sealed class ManualMapper : IMapper, ITypedMapper<Input, Output>, ITypedUpdater<Input, Output>
+    {
+        Output ITypedMapper<Input, Output>.Map(in Input source) => new() { Amount = source.Amount + 1 };
+        void ITypedUpdater<Input, Output>.MapInto(in Input source, Output destination) => destination.Amount = source.Amount - 1;
+        public T Map<T>(object source) => throw new NotSupportedException();
+        public IQueryable<D> ProjectTo<S, D>(IQueryable<S> query) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public void TypedContractsAlsoDispatchToHandwrittenImplementations()
+    {
+        IMapper mapper = new ManualMapper();
+        var input = new Input { Amount = 10 };
+        var result = mapper.Map<Input, Output>(input);
+        Assert.Equal(11, result.Amount);
+        mapper.MapInto(input, result);
+        Assert.Equal(9, result.Amount);
+    }
+
+    [Fact]
+    public void GenericMapDoesNotWidenAnUnregisteredDestination()
+    {
+        static T Map<T>(IMapper mapper, Input input) => mapper.Map<Input, T>(input);
+        static T MapArray<T>(IMapper mapper, Input[] input) => mapper.Map<Input[], T>(input);
+        var error = Assert.Throws<InvalidOperationException>(() => Map<object>(InvertingMapper.Default, new Input()));
+        Assert.Contains(typeof(object).FullName!, error.Message);
+        Assert.Throws<InvalidOperationException>(() => Map<object>(new ManualMapper(), new Input()));
+        Assert.Throws<InvalidOperationException>(() => MapArray<object[]>(InvertingMapper.Default, [new Input()]));
+    }
+
+    [Fact]
+    public void GenericUpdateDoesNotPartiallyWriteAnUnregisteredDerivedType()
+    {
+        static void Update<T>(IMapper mapper, T value) => mapper.MapInto(new Input { Amount = 10 }, value);
+        var target = new ExtendedOutput { Amount = 42 };
+        Assert.Throws<InvalidOperationException>(() => Update(InvertingMapper.Default, target));
+        Assert.Throws<InvalidOperationException>(() => Update(new ManualMapper(), target));
+        Assert.Equal(42, target.Amount);
+    }
+
     [Fact]
     public void ConfigurationsAndScopesKeepTheirOwnRules()
     {

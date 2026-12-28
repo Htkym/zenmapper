@@ -92,6 +92,7 @@ internal sealed partial class ProfileSyntaxParser(SemanticModel model)
         public readonly Dictionary<string, Rule> Parameters = new(StringComparer.OrdinalIgnoreCase);
         public readonly List<Pair> Includes = [];
         public Pair? Base;
+        public IMethodSymbol? FactoryConstructor;
         public bool Patch, Try, Projection, Clone, Strict, Reverse;
         public string? Construct, Convert, Converter, TryConverter, Before, After;
     }
@@ -129,11 +130,14 @@ internal sealed partial class ProfileSyntaxParser(SemanticModel model)
                 throw new Unsupported("Use CreateMap with concrete source and destination types.");
             var d = new Definition(src, dst, site);
             TypeMapPlanModel? forward = null;
+            var seen = new HashSet<string>();
             foreach (var step in chain)
             {
                 var method = Method(step);
                 if (method.ContainingType.Space() != "ZenMapper" || method.ContainingType.Name is not ("MapExpression" or "ReverseMapExpression"))
                     throw new Unsupported("Only ZenMapper configuration calls can follow CreateMap.");
+                if (method.Name != "ForMember" && method.Name != "ForCtorParam" && method.Name != "Include" &&
+                    !seen.Add(method.Name)) throw new Unsupported($"Duplicate option '{method.Name}'.");
                 var types = method.TypeArguments;
                 string Body() => LambdaParameterRewriter.Rewrite(model, Lambda(Arg(step)));
                 switch (method.Name)
@@ -146,13 +150,31 @@ internal sealed partial class ProfileSyntaxParser(SemanticModel model)
                         AddRule(d.Members, member.Name.Identifier.ValueText, step, projecting);
                         break;
                     case "ForCtorParam":
-                        if (model.GetConstantValue(Arg(step)).Value is not string name) throw new Unsupported("Use a constant constructor parameter name.");
+                        if (model.GetConstantValue(Arg(step)) is not { HasValue: true, Value: string name }) throw new Unsupported("Use a constant constructor parameter name.");
                         AddRule(d.Parameters, name, step, projecting);
                         break;
-                    case "ConstructUsing": d.Construct = Body(); break;
+                    case "ConstructUsing":
+                        var factoryBody = Lambda(Arg(step)).Body;
+                        if (factoryBody is BlockSyntax) throw new Unsupported("Use a constructor expression.");
+                        if (factoryBody is BaseObjectCreationExpressionSyntax { Initializer: null, ArgumentList.Arguments.Count: 0 } creation &&
+                            model.GetSymbolInfo(creation).Symbol is IMethodSymbol { Parameters.Length: 0 } factory &&
+                            SymbolEqualityComparer.Default.Equals(factory.ContainingType, d.Target))
+                            d.FactoryConstructor = factory;
+                        d.Construct = Body();
+                        break;
                     case "ConvertUsing":
                         if (types.Length != 0) d.Converter = types[0].Full();
-                        else d.Convert = Body();
+                        else
+                        {
+                            if (projecting)
+                            {
+                                if (Lambda(Arg(step)).Body is not ExpressionSyntax expression) throw new Unsupported("Use a projection expression.");
+                                CheckProjection(expression, d.Target.Name);
+                                if (expression.DescendantNodesAndSelf().OfType<ConditionalAccessExpressionSyntax>().Any())
+                                    throw new Unsupported("Use MapFrom for conditional access in a projection.");
+                            }
+                            d.Convert = Body();
+                        }
                         break;
                     case "TryConvertUsing": d.TryConverter = types[0].Full(); d.Try = true; break;
                     case "Include": d.Includes.Add(new(types[0].Full(), types[1].Full())); break;
@@ -172,6 +194,7 @@ internal sealed partial class ProfileSyntaxParser(SemanticModel model)
                     case "ReverseMap":
                         forward = Bind(d, Site.Of(((MemberAccessExpressionSyntax)step.Expression).Expression), null);
                         maps.Add(forward);
+                        seen.Clear();
                         d = new(dst, src, site) { Reverse = true };
                         break;
                     default: throw new Unsupported($"Unsupported configuration '{method.Name}'.");
@@ -192,6 +215,7 @@ internal sealed partial class ProfileSyntaxParser(SemanticModel model)
         var rule = rules[name] = new();
         var actions = config.Body is BlockSyntax block ? block.Statements.Cast<SyntaxNode>().ToArray() : [config.Body];
         if (actions.Length == 0) throw new Unsupported("Specify a member option.");
+        var seen = new HashSet<string>();
         foreach (var action in actions)
         {
             if ((action is ExpressionStatementSyntax st ? st.Expression : action) is not InvocationExpressionSyntax op ||
@@ -199,6 +223,7 @@ internal sealed partial class ProfileSyntaxParser(SemanticModel model)
                 !SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(access.Expression).Symbol, ((IMethodSymbol?)model.GetSymbolInfo(config).Symbol)?.Parameters[0]))
                 throw new Unsupported("Only inline member options are supported.");
             var method = Method(op);
+            if (!seen.Add(method.Name)) throw new Unsupported($"Duplicate option for '{name}'.");
             switch (method.Name)
             {
                 case "Ignore": rule.Ignore = true; break;

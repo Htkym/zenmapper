@@ -15,23 +15,28 @@ internal sealed partial class ProfileSyntaxParser
         var bindings = new List<MemberBindingPlan>();
         var converted = d.Convert != null || d.Converter != null || d.TryConverter != null;
         var abstractTarget = d.Target.IsAbstract && d.Construct == null;
-        if (d.Projection && (d.Before != null || d.After != null || d.Converter != null || d.Try || d.Includes.Count != 0 ||
-            d.Members.Values.Any(r => r.Resolver != null || r.Parse) || d.Convert?.StartsWith("{", StringComparison.Ordinal) == true))
+        if (d.Projection && (d.Before != null || d.After != null || d.Converter != null || d.TryConverter != null || d.Includes.Count != 0 ||
+            d.Members.Values.Any(r => r.Resolver != null || r.Parse || r.Condition != null || r.Precondition != null) || d.Convert?.StartsWith("{", StringComparison.Ordinal) == true))
             issues.Add(new(7, site, "Projection requires pure expressions. Remove hooks, services and fallible rules."));
+        if (d.Projection && d.Construct != null)
+            issues.Add(new(7, site, "Use a mapped constructor or a single conversion expression in projections."));
         if (converted && (d.Members.Count > 0 || d.Parameters.Count > 0 || d.Construct != null || d.Before != null || d.After != null ||
             new[] { d.Convert, d.Converter, d.TryConverter }.Count(s => s != null) > 1))
             throw new Unsupported("A whole-object converter cannot be combined with member rules or hooks.");
+        if (d.Try && (d.Includes.Count > 0 || d.Convert != null || d.Converter != null))
+            throw new Unsupported("Use TryConvertUsing for fallible whole-object conversions.");
         if (d.Patch && (converted || d.Before != null || d.After != null || d.Includes.Count > 0))
             issues.Add(new(8, site, "Patch requires individual, reversible member assignments."));
         if (d.Try && (d.Before != null || d.After != null || d.Members.Values.Any(r => r.Resolver != null)))
             throw new Unsupported("TryMap evaluates all fallible conversions before constructing the destination. Remove hooks and resolvers.");
         if (abstractTarget && d.Includes.Count == 0 && !converted && d.Base == null)
             issues.Add(new(3, site, $"Register derived maps for abstract destination '{d.Target.Name}'."));
+        var strategy = MappingStrategy.Standard;
         if (!converted)
         {
             var ctor = d.Construct != null || abstractTarget ? null : d.Target.InstanceConstructors
                 .Where(c => c.DeclaredAccessibility == Accessibility.Public &&
-                    c.Parameters.All(p => CanSupply(d, p, props)) &&
+                    c.Parameters.All(p => CanSupply(d, p, props, forward)) &&
                     d.Parameters.Keys.All(n => c.Parameters.Any(p => Same(p.Name, n))))
                 .OrderByDescending(c => c.Parameters.Length).FirstOrDefault();
             if (ctor == null && d.Construct == null && !abstractTarget)
@@ -61,6 +66,13 @@ internal sealed partial class ProfileSyntaxParser
                     issues.Add(new(8, site, $"'{p.Name}' has no public setter or matching constructor parameter."));
                 if (binding.Kind == BindingKind.Resolver && (arg >= 0 || binding.InitOnly || binding.Required))
                     throw new Unsupported("Resolvers require an existing destination instance.");
+                if ((arg >= 0 || binding.InitOnly || binding.Required) &&
+                    (binding.Precondition != null || binding.Condition != null))
+                    throw new Unsupported($"Conditional assignment requires a mutable member: '{p.Name}'.");
+                if (binding.ErrorCode != null && (binding.Precondition != null || binding.Condition != null || binding.PatchType != null))
+                    throw new Unsupported($"Fallible conversion of '{p.Name}' must be unconditional.");
+                if (d.Construct != null && binding.Kind != BindingKind.Ignored && binding.InitOnly)
+                    throw new Unsupported($"Set '{p.Name}' in ConstructUsing and explicitly ignore it on the member map.");
                 bindings.Add(binding);
             }
             for (var i = 0; i < parameters.Length; i++)
@@ -72,6 +84,7 @@ internal sealed partial class ProfileSyntaxParser
             }
             if (d.Members.Keys.Any(k => !props.Any(p => p.Name == k)))
                 throw new Unsupported("ForMember must select a public instance property.");
+            strategy = ChooseMappingStrategy(d, bindings, props, ctor ?? d.FactoryConstructor);
         }
         var active = bindings.Where(b => b.Kind != BindingKind.Ignored).ToArray();
         var update = !d.Target.IsValueType && !converted && active.Length != 0 && active.All(b => b.Writable && !b.InitOnly);
@@ -82,15 +95,50 @@ internal sealed partial class ProfileSyntaxParser
         return new(site, new(d.Source.Full(), d.Target.Full()), d.Source.Name, d.Target.Name, d.Source.IsValueType, d.Target.IsValueType,
             d.Source.Visible() && d.Target.Visible(), abstractTarget, update, d.Patch, d.Try, d.Projection, d.Clone, d.Strict,
             d.Construct, d.Convert, d.Converter, d.TryConverter, d.Before, d.After, d.Base, d.Includes.ToArray(),
-            props.Select(p => p.Name).ToArray(), bindings.ToArray());
+            props.Select(p => p.Name).ToArray(), bindings.ToArray(), strategy);
+    }
+
+    private MappingStrategy ChooseMappingStrategy(Definition d, List<MemberBindingPlan> bindings,
+        IPropertySymbol[] target, IMethodSymbol? ctor)
+    {
+        if (d.Members.Count != 0 || d.Parameters.Count != 0 || d.Before != null || d.After != null ||
+            d.Base != null || d.Includes.Count != 0 || d.Try || bindings.Count == 0 ||
+            bindings.Any(b => b.Kind != BindingKind.Direct || b.PatchType != null)) return MappingStrategy.Standard;
+
+        if (d.Target.IsReferenceType)
+            return ctor != null && CanUseMemberInitializer(d, target, ctor, bindings)
+                ? MappingStrategy.MemberInitializer : MappingStrategy.Standard;
+
+        static bool Positional(INamedTypeSymbol type) => type.IsRecord && type.IsReadOnly && type.IsUnmanagedType &&
+            type.DeclaringSyntaxReferences.Length == 1 &&
+            type.DeclaringSyntaxReferences[0].GetSyntax() is RecordDeclarationSyntax
+            {
+                ParameterList: { } args, Members.Count: 0, AttributeLists.Count: 0
+            } && args.Parameters.All(p => p.AttributeLists.Count == 0);
+
+        if (d.Construct != null || !Positional(d.Source) || !Positional(d.Target)) return MappingStrategy.Standard;
+        var source = d.Source.Canonical();
+        static bool Primitive(IPropertySymbol member) => member.Type.SpecialType is
+            SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Int32 or
+            SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64 or
+            SpecialType.System_Byte or SpecialType.System_SByte or SpecialType.System_Single or SpecialType.System_Double;
+        if (!source.All(Primitive) || !target.All(Primitive)) return MappingStrategy.Standard;
+
+        if (source.Length != target.Length || source.Length != bindings.Count) return MappingStrategy.Positional;
+        for (var i = 0; i < source.Length; i++)
+            if (source[i].Name != target[i].Name || !SymbolEqualityComparer.Default.Equals(source[i].Type, target[i].Type))
+                return MappingStrategy.Positional;
+        return MappingStrategy.Bitwise;
     }
 
     private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
-    private bool CanSupply(Definition d, IParameterSymbol p, IPropertySymbol[] props)
+    private bool CanSupply(Definition d, IParameterSymbol p, IPropertySymbol[] props, TypeMapPlanModel? forward)
     {
         var prop = props.FirstOrDefault(x => Same(x.Name, p.Name));
-        if (d.Parameters.ContainsKey(p.Name)) return true;
+        if (d.Parameters.TryGetValue(p.Name, out var param) && param.From?.Body is ExpressionSyntax expr)
+            return model.ClassifyConversion(expr, p.Type).IsImplicit;
+        if (forward != null && prop != null && ReverseExpression(forward, prop.Name, prop.Type.Unwrap(), d.Source, out _) != null) return true;
         if (prop != null && d.Members.TryGetValue(prop.Name, out var r) && !r.Ignore && r.From != null)
             return model.Compilation.ClassifyConversion(prop.Type, p.Type).IsImplicit;
         var path = d.Source.Path(p.Name);
@@ -108,7 +156,8 @@ internal sealed partial class ProfileSyntaxParser
             rule?.Precondition, rule?.Condition, rule?.Substitute);
         if (rule?.Ignore == true) return b with { Kind = BindingKind.Ignored };
         if (rule?.Resolver != null) return b with { Kind = BindingKind.Resolver, Service = rule.Resolver };
-        if (rule?.From == null && forward != null && Reverse(forward, b, underlying) is { } inverse) return inverse;
+        if (rule?.From == null && forward != null && ReverseExpression(forward, name, underlying, d.Source, out var sensitive) is { } inverse)
+            return b with { Kind = BindingKind.Custom, Sensitive = sensitive, Expression = inverse, Projection = inverse };
         ITypeSymbol source;
         var maybeNull = false;
         if (rule?.From is { } lambda)
@@ -117,11 +166,7 @@ internal sealed partial class ProfileSyntaxParser
             var info = model.GetTypeInfo(expr);
             source = info.Type ?? info.ConvertedType ?? throw new Unsupported("Cannot infer source member type.");
             var memory = LambdaParameterRewriter.Rewrite(model, lambda);
-            if (d.Projection && expr.DescendantNodesAndSelf().Any(n => n is SwitchExpressionSyntax or AssignmentExpressionSyntax
-                or IsPatternExpressionSyntax or ThrowExpressionSyntax or ElementBindingExpressionSyntax ||
-                n is InvocationExpressionSyntax call && Method(call).ContainingType.SpecialType is not
-                    (SpecialType.System_String or SpecialType.System_Decimal) && Method(call).ContainingType.Full() != "global::System.Math"))
-                throw new Unsupported($"'{name}' contains a non-projectable expression.");
+            if (d.Projection) CheckProjection(expr, name);
             b = b with
             {
                 Kind = BindingKind.Custom,
@@ -142,10 +187,14 @@ internal sealed partial class ProfileSyntaxParser
             var projected = "source";
             var checks = new List<string>();
             source = d.Source;
-            foreach (var part in path)
+            for (var i = 0; i < path.Length; i++)
             {
+                var part = path[i];
                 if (memory != "source" && (source.IsReferenceType || source.Optional()))
                 {
+                    if (i == path.Length - 1 && source.IsReferenceType && target.IsReferenceType &&
+                        SymbolEqualityComparer.Default.Equals(part.MemberType(), target))
+                        b = b with { Access = new(memory, part.Name.Id()) };
                     checks.Add(projected + " != null");
                     if (source.IsValueType) projected += ".Value";
                     memory += "?";
@@ -166,6 +215,7 @@ internal sealed partial class ProfileSyntaxParser
         {
             source = ((INamedTypeSymbol)source).TypeArguments[0];
             b = b with { PatchType = source.Full() };
+            maybeNull |= source.IsReferenceType && target.Optional();
             if (d.Projection) issues.Add(new(7, site, "A three-state patch cannot be translated to SQL."));
         }
         maybeNull |= source.Optional();
@@ -173,12 +223,14 @@ internal sealed partial class ProfileSyntaxParser
         if (rule?.Parse == true || d.Try && source.SpecialType == SpecialType.System_String && underlying.SpecialType != SpecialType.System_String)
         {
             if (!d.Try) throw new Unsupported("TryParseFrom requires EnableTryMap().");
+            if (b.Fallback != null) throw new Unsupported("Apply the fallback in the input selector before parsing.");
             return b with { Kind = BindingKind.Parse, Parse = ParseMethod(underlying), ErrorCode = rule?.Error ?? "Map.Parse" + underlying.Name };
         }
         if (maybeNull && !target.Optional() && rule?.Substitute == null)
             issues.Add(new(4, site, $"'{name}' may be null. Supply a NullSubstitute."));
         var conversion = model.Compilation.ClassifyConversion(source.Unwrap(), underlying);
-        if (conversion.IsImplicit && (!d.Clone || underlying.IsValueType || underlying.SpecialType == SpecialType.System_String))
+        var same = SymbolEqualityComparer.Default.Equals(source.Unwrap(), underlying);
+        if (conversion.IsImplicit && (underlying.IsValueType || underlying.SpecialType == SpecialType.System_String || same && !d.Clone))
             return b;
         if (d.Try && conversion.IsNumeric)
             return b with { Kind = BindingKind.Numeric, ErrorCode = "Map.Overflow" + underlying.Name, Parse = source.Unwrap().Full() };
@@ -220,25 +272,44 @@ internal sealed partial class ProfileSyntaxParser
         return b with { Kind = BindingKind.Nested, Nested = new(from.Full(), underlying.Full()) };
     }
 
-    private static MemberBindingPlan? Reverse(TypeMapPlanModel forward, MemberBindingPlan binding, ITypeSymbol underlying)
+    private static string? ReverseExpression(TypeMapPlanModel forward, string name, ITypeSymbol underlying, ITypeSymbol source, out bool sensitive)
     {
         var paths = forward.Bindings.AsImmutableArray().Where(b => b.Kind != BindingKind.Ignored && b.Condition == null && b.Precondition == null &&
             b.Fallback == null && b.PatchType == null).Select(b => (b.Name, Path: b.Expression.Replace("?.", ".").Split('.')))
-            .Where(x => x.Path.Length >= 2 && x.Path[0] == "source" && x.Path[1] == binding.Name.Id()).ToArray();
+            .Where(x => x.Path.Length >= 2 && x.Path[0] == "source" && x.Path[1] == name.Id()).ToArray();
+        sensitive = paths.Any(x => source.Path(x.Name)?.Any(Symbols.Sensitive) == true);
         string expr;
         if (paths.Length == 1 && paths[0].Path.Length == 2) expr = "source." + paths[0].Name.Id();
         else if (paths.Length > 0 && paths.All(x => x.Path.Length == 3 &&
             underlying.Canonical().Any(p => p.Name.Id() == x.Path[2] && p.SetMethod?.DeclaredAccessibility == Accessibility.Public)))
         {
-            var fields = paths.Select(x => x.Path[2] + " = source." + x.Name.Id());
-            expr = $"new {underlying.Full()} {{ {string.Join(", ", fields)} }}";
+            if (underlying is not INamedTypeSymbol type || paths.GroupBy(x => x.Path[2]).Any(g => g.Count() > 1)) return null;
+            var ctor = type.InstanceConstructors.Where(c => c.DeclaredAccessibility == Accessibility.Public &&
+                c.Parameters.All(p => paths.Any(x => Same(x.Path[2], p.Name.Id())))).OrderByDescending(c => c.Parameters.Length).FirstOrDefault();
+            if (ctor == null) return null;
+            var args = ctor.Parameters.Select(p => "source." + paths.First(x => Same(x.Path[2], p.Name.Id())).Name.Id());
+            var fields = paths.Where(x => !ctor.Parameters.Any(p => Same(x.Path[2], p.Name.Id())))
+                .Select(x => x.Path[2] + " = source." + x.Name.Id()).ToArray();
+            expr = $"new {underlying.Full()}({string.Join(", ", args)})";
+            if (fields.Length > 0) expr += " { " + string.Join(", ", fields) + " }";
         }
         else return null;
-        return binding with { Kind = BindingKind.Custom, Explicit = true, Expression = expr, Projection = expr };
+        return expr;
+    }
+
+    private void CheckProjection(ExpressionSyntax expr, string name)
+    {
+        if (expr.DescendantNodesAndSelf().Any(n => n is SwitchExpressionSyntax or AssignmentExpressionSyntax
+                or IsPatternExpressionSyntax or ThrowExpressionSyntax or ElementBindingExpressionSyntax ||
+                n is InvocationExpressionSyntax call && Method(call).ContainingType.SpecialType is not
+                    (SpecialType.System_String or SpecialType.System_Decimal) && Method(call).ContainingType.Full() != "global::System.Math"))
+            throw new Unsupported($"'{name}' contains a non-projectable expression.");
     }
 
     private static string ParseMethod(ITypeSymbol type)
     {
+        if (type.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Decimal)
+            return "global::ZenMapper.Internal.MapConversion.Try" + type.Name;
         if (type.TypeKind == TypeKind.Enum) return $"global::System.Enum.TryParse<{type.Full()}>";
         var create = type.GetMembers("TryCreate").OfType<IMethodSymbol>().FirstOrDefault(m => m.IsStatic &&
             m.DeclaredAccessibility == Accessibility.Public && m.ReturnType.SpecialType == SpecialType.System_Boolean &&

@@ -4,8 +4,10 @@ using System.Runtime.InteropServices;
 
 namespace ZenMapper;
 
+/// <summary>Describes static error metadata shared by generated conversions.</summary>
 public sealed class MapErrorDescriptor
 {
+    /// <summary>Defines a member, path template, code and fallback message.</summary>
     public MapErrorDescriptor(
         ushort memberId,
         string memberName,
@@ -34,16 +36,25 @@ public sealed class MapErrorDescriptor
         }
     }
 
+    /// <summary>Gets the canonical destination position.</summary>
     public ushort MemberId { get; }
+    /// <summary>Gets the number of collection indexes in the path.</summary>
     public byte PathArity { get; }
+    /// <summary>Gets the destination property name.</summary>
     public string MemberName { get; }
+    /// <summary>Gets the path before substituting collection indexes.</summary>
     public string PathTemplate { get; }
+    /// <summary>Gets the part before a single index.</summary>
     public string PathPrefix { get; }
+    /// <summary>Gets the part following a single index.</summary>
     public string PathSuffix { get; }
+    /// <summary>Gets the stable application-facing code.</summary>
     public string ErrorCode { get; }
+    /// <summary>Gets the fallback used when a converter supplies no message.</summary>
     public string DefaultMessage { get; }
 }
 
+/// <summary>Stores the descriptor and positions of a failure without managed references.</summary>
 [StructLayout(LayoutKind.Sequential)]
 public readonly record struct MapErrorToken(
     int DescriptorId,
@@ -59,25 +70,31 @@ internal sealed class MapDynamicErrorPayload(
     public string?[]? CustomMessages { get; } = customMessages;
 }
 
+/// <summary>Resolves a token into application-facing error information on demand.</summary>
 public readonly struct MapError
 {
     private readonly MapErrorToken _token;
     private readonly MapErrorDescriptor _descriptor;
-    private readonly MapDynamicErrorPayload? _dynamic;
+    private readonly object? _dynamic;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal MapError(in MapErrorToken token, MapErrorDescriptor descriptor, MapDynamicErrorPayload? dynamicPayload)
+    internal MapError(in MapErrorToken token, MapErrorDescriptor descriptor, object? dynamicPayload)
     {
         _token = token;
         _descriptor = descriptor;
         _dynamic = dynamicPayload;
     }
 
+    /// <summary>Gets the original compact failure token.</summary>
     public MapErrorToken Token => _token;
+    /// <summary>Gets the canonical destination position.</summary>
     public ushort MemberId => _descriptor.MemberId;
+    /// <summary>Gets the destination property name.</summary>
     public string MemberName => _descriptor.MemberName;
+    /// <summary>Gets the application-facing code.</summary>
     public string ErrorCode => _descriptor.ErrorCode;
 
+    /// <summary>Formats a nested path and any collection indexes when requested.</summary>
     public string MemberPath
     {
         get
@@ -88,11 +105,13 @@ public readonly struct MapError
         }
     }
 
+    /// <summary>Gets the custom message or the descriptor fallback.</summary>
     public string Message
     {
         get
         {
-            if (_token.DynamicSlot >= 0 && _dynamic?.CustomMessages is { } msgs &&
+            if (_dynamic is string single) return single;
+            if (_token.DynamicSlot >= 0 && _dynamic is MapDynamicErrorPayload { CustomMessages: { } msgs } &&
                 (uint)_token.DynamicSlot < (uint)msgs.Length && msgs[_token.DynamicSlot] is { } msg)
             {
                 return msg;
@@ -102,6 +121,7 @@ public readonly struct MapError
     }
 }
 
+/// <summary>Contains a mapped value or an ordered sequence of failures.</summary>
 [StructLayout(LayoutKind.Sequential)]
 public readonly struct MapResult<TDestination>
 {
@@ -110,6 +130,7 @@ public readonly struct MapResult<TDestination>
     private readonly object? _payload;
     private readonly Func<int, MapErrorDescriptor>? _resolver;
 
+    /// <summary>Constructs a successful result.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public MapResult(TDestination value)
     {
@@ -128,12 +149,14 @@ public readonly struct MapResult<TDestination>
         _resolver = resolver;
     }
 
+    /// <summary>Returns true when no conversion failed.</summary>
     public bool IsSuccess
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => _firstError.DescriptorId == 0;
     }
 
+    /// <summary>Gets the mapped value or throws MappingException for the first error.</summary>
     public TDestination Value
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -144,19 +167,21 @@ public readonly struct MapResult<TDestination>
         }
     }
 
+    /// <summary>Gets the number of errors without formatting any messages.</summary>
     public int ErrorCount
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get
         {
             if (_firstError.DescriptorId == 0) return 0;
-            if (_payload is null) return 1;
+            if (_payload is null or string) return 1;
             if (_payload is MapErrorToken[] arr) return 1 + arr.Length;
             var dyn = (MapDynamicErrorPayload)_payload;
             return 1 + (dyn.RestTokens?.Length ?? 0);
         }
     }
 
+    /// <summary>Returns false and the default value if conversion failed.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGetValue([MaybeNullWhen(false)] out TDestination value)
     {
@@ -164,12 +189,13 @@ public readonly struct MapResult<TDestination>
         return IsSuccess;
     }
 
+    /// <summary>Looks up a zero-based error without materializing the remaining messages.</summary>
     public MapError GetError(int index)
     {
         if (!IsSuccess && _resolver is not null)
         {
             var dyn = _payload as MapDynamicErrorPayload;
-            if (index == 0) return new MapError(in _firstError, _resolver(_firstError.DescriptorId), dyn);
+            if (index == 0) return new MapError(in _firstError, _resolver(_firstError.DescriptorId), _payload);
             var rest = _payload as MapErrorToken[] ?? dyn?.RestTokens;
             if (rest is not null && (uint)(index - 1) < (uint)rest.Length)
             {
@@ -180,6 +206,7 @@ public readonly struct MapResult<TDestination>
         throw new ArgumentOutOfRangeException(nameof(index));
     }
 
+    /// <summary>Groups messages by member path for presentation at an application boundary.</summary>
     public IReadOnlyDictionary<string, string[]> ToErrorDictionary()
     {
         int count = ErrorCount;
@@ -207,8 +234,10 @@ public readonly struct MapResult<TDestination>
     }
 }
 
+/// <summary>Exposes the first error when a caller requests a failed value.</summary>
 public sealed class MappingException(MapError firstError)
     : Exception($"Mapping failed at '{firstError.MemberPath}' ({firstError.ErrorCode}): {firstError.Message}")
 {
+    /// <summary>Gets the error that prevented conversion.</summary>
     public MapError FirstError { get; } = firstError;
 }

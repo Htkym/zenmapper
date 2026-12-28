@@ -5,6 +5,8 @@ namespace ZenMapper.Allocation.Tests;
 
 public readonly record struct Point(double X, double Y, int Z, int W);
 public readonly record struct Position(double X, double Y, int Z, int W);
+public readonly record struct Reordered(int W, double Y, int Z, double X);
+public readonly record struct Offset(double X, double Y, int Z, int W);
 public record Line(int Id, decimal Price, int Count, string? Text);
 public class Row
 {
@@ -25,6 +27,8 @@ public sealed class SalesProfile : Profile
     public SalesProfile()
     {
         CreateMap<Point, Position>().ReverseMap();
+        CreateMap<Point, Reordered>();
+        CreateMap<Point, Offset>().ForMember(d => d.Z, o => o.MapFrom(s => s.Z + 1));
         CreateMap<Line, Row>()
             .ForMember(d => d.Total, o => o.MapFrom(s => s.Price * s.Count))
             .ForMember(d => d.Text, o => o.NullSubstitute("N/A"));
@@ -69,6 +73,25 @@ public sealed class Mappings
         Assert.Throws<ArgumentException>(() => SalesProfileMaps.MapIntoSpan(Points, new Position[10]));
         mapper.MapInto<Point, Position>(Points.AsSpan(), Positions);
         Assert.Equal(999, Positions[^1].Z);
+    }
+
+    [Fact]
+    public void BufferCopiesRespectFieldOrderAndCustomRules()
+    {
+        var input = new[] { Origin, new Point(-0d, double.NaN, int.MinValue, int.MaxValue) };
+        var one = SalesProfileMaps.MapToPosition(input[1]);
+        Assert.Equal(long.MinValue, BitConverter.DoubleToInt64Bits(one.X));
+        Assert.Equal(new Position(-0d, double.NaN, int.MinValue, int.MaxValue), one);
+        var positions = new Position[3];
+        positions[2] = new(10, 20, 30, 40);
+        SalesProfileMaps.MapIntoSpan(input, positions);
+        Assert.Equal(BitConverter.DoubleToInt64Bits(input[1].X), BitConverter.DoubleToInt64Bits(positions[1].X));
+        Assert.Equal(new Position(-0d, double.NaN, int.MinValue, int.MaxValue), positions[1]);
+        Assert.Equal(new Position(10, 20, 30, 40), positions[2]);
+        Assert.Equal(new Reordered(4, 2.5, 3, 1.5), SalesProfileMaps.MapToReorderedArray(input)[0]);
+        var reordered = SalesProfileMaps.MapToReorderedList([.. input]);
+        Assert.Equal(new Reordered(int.MaxValue, double.NaN, int.MinValue, -0d), reordered[1]);
+        Assert.Equal(4, SalesProfileMaps.MapToOffsetList([Origin])[0].Z);
     }
 
     [Fact]

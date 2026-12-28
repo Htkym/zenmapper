@@ -2,8 +2,10 @@
   <PropertyGroup>
     <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IsAotCompatible>true</IsAotCompatible>
-    <Description>Fluent profiles, typed mapper contracts, patch values and mapping results.</Description>
+    <Description>Dependency-free .NET contracts for ZenMapper. Share C# mapping profiles, IMapper, PatchValue, typed PatchMask and MapResult across DTO and domain projects.</Description>
+    <PackageTags>$(PackageTags);IMapper;PatchValue;PatchMask;MapResult;System.Text.Json</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ZenMapper" />

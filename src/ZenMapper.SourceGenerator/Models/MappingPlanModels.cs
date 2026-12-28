@@ -31,23 +31,27 @@ internal sealed record TypeMapPlanModel(
     bool Public, bool Abstract, bool CanUpdate, bool Patch, bool TryMap, bool Projection, bool Deep, bool Strict,
     string? Construct, string? Convert, string? Converter, string? TryConverter,
     string? Before, string? After, Pair? Base, EquatableArray<Pair> Includes,
-    EquatableArray<string> Members, EquatableArray<MemberBindingPlan> Bindings, bool Synthetic = false)
+    EquatableArray<string> Members, EquatableArray<MemberBindingPlan> Bindings, MappingStrategy Strategy, bool Synthetic = false)
 {
     public string Source => Pair.Source;
     public string Target => Pair.Target;
 }
+
+internal enum MappingStrategy { Standard, MemberInitializer, Positional, Bitwise }
 
 internal enum BindingKind
 {
     Direct, Flattened, Custom, Ignored, Resolver, Nested, Array, List, Enumerable, Dictionary, CopyCollection, Parse, Numeric, Missing
 }
 
+internal sealed record ConditionalAccess(string Receiver, string Member);
+
 internal sealed record MemberBindingPlan(
     int Bit, string Name, string Type, string Underlying, bool Nullable, bool ValueType, bool Writable,
     bool InitOnly, bool Required, int Argument, bool Explicit, BindingKind Kind, string Expression,
     string Projection, string? Precondition = null, string? Condition = null, string? Fallback = null,
     string? PatchType = null, string? Service = null, Pair? Nested = null, bool SourceNullable = false,
-    string? Parse = null, string? ErrorCode = null, bool Sensitive = false);
+    string? Parse = null, string? ErrorCode = null, bool Sensitive = false, ConditionalAccess? Access = null);
 
 internal sealed record Candidate(ProfilePlan? Profile, CompositionPlanModel? Composition, EquatableArray<Issue> Issues);
 

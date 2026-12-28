@@ -1,0 +1,30 @@
+<Project>
+  <Target Name="PrepareZenMapperPlan" BeforeTargets="CreateCompilerGeneratedFilesOutputPath;CoreCompile"
+          Condition="'$(ZenMapperEmitPlan)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+      <CompilerGeneratedFilesOutputPath Condition="'$(CompilerGeneratedFilesOutputPath)' == ''">$(IntermediateOutputPath)generated</CompilerGeneratedFilesOutputPath>
+    </PropertyGroup>
+    <MakeDir Directories="$(CompilerGeneratedFilesOutputPath)" />
+  </Target>
+  <Target Name="WriteZenMapperPlan" AfterTargets="CoreCompile"
+          Condition="'$(ZenMapperEmitPlan)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <_ZenMapperPlanFile>$(CompilerGeneratedFilesOutputPath)/ZenMapper.SourceGenerator/ZenMapper.SourceGenerator.ZenMapperIncrementalGenerator/ZenMapperPlan.g.cs</_ZenMapperPlanFile>
+    </PropertyGroup>
+    <ReadLinesFromFile File="$(_ZenMapperPlanFile)" Condition="Exists('$(_ZenMapperPlanFile)')">
+      <Output TaskParameter="Lines" ItemName="_ZenMapperPlanSource" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <_ZenMapperPlanSource Remove="@(_ZenMapperPlanSource)" Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('%(_ZenMapperPlanSource.Identity)', '^(# |## |\|)'))" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_ZenMapperReport>$(BaseIntermediateOutputPath)ZenMapperPlan.md</_ZenMapperReport>
+      <_ZenMapperReport Condition="'$(TargetFrameworks)' != '' and '$(TargetFramework)' != '$(TargetFrameworks.Split(`;`)[0])'">$(IntermediateOutputPath)ZenMapperPlan.md</_ZenMapperReport>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_ZenMapperReport)" Lines="@(_ZenMapperPlanSource)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <FileWrites Include="$(_ZenMapperReport)" />
+    </ItemGroup>
+  </Target>
+</Project>

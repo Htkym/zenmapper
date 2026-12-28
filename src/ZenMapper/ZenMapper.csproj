@@ -2,13 +2,16 @@
   <PropertyGroup>
     <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IsAotCompatible>true</IsAotCompatible>
-    <Description>Generate strongly typed object mappings from fluent profiles.</Description>
+    <Description>C# object mapper for .NET 10 and .NET 11. Generate DTO maps, typed patches, TryMap errors and EF Core ProjectTo queries from fluent profiles. Includes AutoMapper migration code fixes and Native AOT support.</Description>
+    <PackageTags>$(PackageTags);EntityFrameworkCore;LINQ;ProjectTo;TryMap;partial-update;dependency-injection</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../ZenMapper.Abstractions/ZenMapper.Abstractions.csproj" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.0" Condition="'$(TargetFramework)' == 'net10.0'" />
     <ProjectReference Include="../ZenMapper.SourceGenerator/ZenMapper.SourceGenerator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <None Include="buildTransitive/ZenMapper.props;buildTransitive/ZenMapper.targets" Pack="true" PackagePath="buildTransitive/" />
     <None Include="../ZenMapper.SourceGenerator/bin/$(Configuration)/netstandard2.0/ZenMapper.SourceGenerator.dll" Pack="true" PackagePath="analyzers/dotnet/cs" />
   </ItemGroup>
 </Project>
