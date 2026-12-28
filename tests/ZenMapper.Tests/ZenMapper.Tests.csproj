@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/ZenMapper/ZenMapper.csproj" />
+    <PackageReference Include="CsCheck" Version="5.0.2" />
+  </ItemGroup>
+</Project>
