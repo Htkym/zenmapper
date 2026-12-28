@@ -1,0 +1,162 @@
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using System.Text;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Text;
+
+namespace ZenMapper.SourceGenerator;
+
+[Generator(LanguageNames.CSharp)]
+public sealed class ZenMapperIncrementalGenerator : IIncrementalGenerator
+{
+    public void Initialize(IncrementalGeneratorInitializationContext context)
+    {
+        var candidates = context.SyntaxProvider.CreateSyntaxProvider(
+            static (node, _) => node is ClassDeclarationSyntax c && (c.BaseList != null || c.AttributeLists.Count != 0),
+            ProfileSyntaxParser.Read).Where(static c => c != null).Select(static (c, _) => c!).WithTrackingName("Profiles");
+        var plan = candidates.Collect().Select(static (items, _) => MappingGraph.Build(items)).WithTrackingName("MappingPlan");
+        var files = plan.SelectMany(static (p, _) => p.Files.AsImmutableArray()).WithTrackingName("GeneratedMaps");
+        context.RegisterSourceOutput(files, static (ctx, file) => ctx.AddSource(file.Name, SourceText.From(file.Text, Encoding.UTF8)));
+        var diagnostics = plan.SelectMany(static (p, _) => p.Issues.AsImmutableArray()).Combine(context.CompilationProvider);
+        context.RegisterSourceOutput(diagnostics, static (ctx, item) =>
+        {
+            var tree = item.Right.SyntaxTrees.First(t => t.FilePath == item.Left.Site.Path);
+            ctx.ReportDiagnostic(item.Left.Create(tree));
+        });
+    }
+}
+
+internal sealed class Route(ProfilePlan owner, TypeMapPlanModel map)
+{
+    public readonly ProfilePlan Owner = owner;
+    public TypeMapPlanModel Map = map;
+    public readonly Dictionary<Pair, Route> Dependencies = [];
+    public readonly List<string> Services = [];
+    public string Prefix => Owner.FullName + "Maps.";
+    public string Name => Map.TargetName;
+    public string Parameters => string.Concat(Services.Select((type, i) => $", {type} service{i}"));
+    public string Arguments => string.Concat(Services.Select((_, i) => $", service{i}"));
+    public string Service(string type) => "service" + Services.IndexOf(type);
+    public string ArgumentsFor(Route child) => string.Concat(child.Services.Select(s => ", " + Service(s)));
+    public string Visibility => Owner.Public && Map.Public && Services.Count == 0 ? "public" : "internal";
+}
+
+internal sealed class MappingGraph
+{
+    private readonly List<Issue> issues = [];
+    private readonly List<OutputFile> files = [];
+    private readonly HashSet<Route> complete = [];
+    private readonly HashSet<Route> active = [];
+
+    public static Output Build(ImmutableArray<Candidate> items) => new MappingGraph().Generate(items);
+
+    private Output Generate(ImmutableArray<Candidate> items)
+    {
+        var profiles = items.Select(i => i.Profile).OfType<ProfilePlan>().ToArray();
+        var configs = items.Select(i => i.Composition).OfType<CompositionPlanModel>().ToList();
+        foreach (var item in items) issues.AddRange(item.Issues.AsImmutableArray());
+        foreach (var p in profiles) issues.AddRange(p.Issues.AsImmutableArray());
+        var routes = profiles.SelectMany(p => p.Maps.AsImmutableArray().Select(m => new Route(p, m))).ToArray();
+        if (routes.Length == 0) return new(default, issues.ToArray());
+        if (configs.Count == 0)
+            configs.Add(new(profiles[0].Namespace, "AppZenMapper", profiles.All(p => p.Public), default, routes[0].Map.Site));
+        var groups = configs.Select(c => (Config: c, Routes: routes.Where(r => c.Profiles.Length == 0 ||
+            c.Profiles.AsImmutableArray().Contains(r.Owner.FullName)).ToArray())).ToArray();
+        foreach (var (c, selected) in groups)
+        {
+            foreach (var name in c.Profiles)
+                if (!profiles.Any(p => p.FullName == name)) issues.Add(new(2, c.Site, $"Unknown profile '{name}'."));
+            foreach (var duplicate in selected.Where(r => !r.Map.Synthetic).GroupBy(r => r.Map.Pair).Where(g => g.Count() > 1))
+                issues.Add(new(9, duplicate.Last().Map.Site, $"Duplicate mapping from '{duplicate.Key.Source}' to '{duplicate.Key.Target}' in '{c.Name}'."));
+        }
+        if (HasErrors()) return new(default, issues.ToArray());
+        foreach (var route in routes)
+        {
+            var scope = groups.Where(g => g.Routes.Contains(route)).SelectMany(g => g.Routes).Distinct().ToArray();
+            Resolve(route, scope.Length == 0 ? routes : scope);
+        }
+        foreach (var group in groups)
+            foreach (var route in group.Routes)
+                if (route.Dependencies.Values.Any(r => !group.Routes.Contains(r)))
+                    issues.Add(new(3, route.Map.Site, $"Register all nested maps in '{group.Config.Name}'."));
+        if (HasErrors()) return new(default, issues.ToArray());
+        foreach (var profile in profiles)
+        {
+            var owned = routes.Where(r => r.Owner == profile).ToArray();
+            if (owned.Length > 0)
+                files.Add(new(profile.FullName.Substring(8) + "Maps.g.cs", DirectMapEmitter.Emit(profile, owned)));
+        }
+        foreach (var (config, selected) in groups)
+        {
+            if (selected.Length != 0)
+                files.Add(new(config.Namespace + "." + config.Name + ".g.cs", CompositionMapperEmitter.Emit(config, selected.GroupBy(r => r.Map.Pair).Select(g => g.OrderBy(r => r.Map.Synthetic).First()).ToArray())));
+        }
+        return new(files.ToArray(), issues.ToArray());
+    }
+
+    private bool HasErrors() => issues.Any(i => Diagnostics.Get(i.Number).DefaultSeverity == DiagnosticSeverity.Error);
+
+    private void Resolve(Route route, Route[] scope)
+    {
+        if (complete.Contains(route)) return;
+        var m = route.Map;
+        if (!active.Add(route))
+        {
+            issues.Add(new(6, m.Site, $"Recursive mapping of '{m.Source}' to '{m.Target}'. Ignore or share the recursive member."));
+            return;
+        }
+        Route? Find(Pair key)
+        {
+            if (route.Dependencies.TryGetValue(key, out var known)) return known;
+            var matches = scope.Where(r => r.Map.Pair == key).ToArray();
+            if (matches.Any(r => !r.Map.Synthetic)) matches = matches.Where(r => !r.Map.Synthetic).ToArray();
+            else if (matches.Length > 1) matches = matches.Take(1).ToArray();
+            if (matches.Length != 1)
+            {
+                issues.Add(new(3, m.Site, $"Expected one mapping from '{key.Source}' to '{key.Target}'."));
+                return null;
+            }
+            return route.Dependencies[key] = matches[0];
+        }
+        if (m.Base != null && Find(m.Base) is { } parent)
+        {
+            if (parent.Map.Base != null) Resolve(parent, scope);
+            var inherited = parent.Map.Bindings.AsImmutableArray().Where(b => b.Explicit).ToDictionary(b => b.Name);
+            var merged = m.Bindings.AsImmutableArray().Select(b => !b.Explicit && inherited.TryGetValue(b.Name, out var rule)
+                ? rule with { Bit = b.Bit, Argument = b.Argument, Writable = b.Writable, InitOnly = b.InitOnly, Required = b.Required } : b).ToArray();
+            route.Map = m = m with { Bindings = merged };
+        }
+        foreach (var b in m.Bindings)
+        {
+            if (b.Kind == BindingKind.Missing)
+            {
+                var canIgnore = !b.Explicit && b.Writable && !b.Required && b.Argument < 0;
+                issues.Add(new(1, m.Site, canIgnore ? $"Map or ignore '{b.Name}'." : $"Explicitly map '{b.Name}'.", canIgnore ? b.Name : null));
+            }
+            if (b.Sensitive) issues.Add(new(11, m.Site, $"'{b.Name}' reads sensitive data. Use an explicit MapFrom or Ignore."));
+            if (m.Strict && !b.Explicit) issues.Add(new(12, m.Site, $"Explicitly bind '{b.Name}' or ignore it."));
+            if (b.Nested != null && Find(b.Nested) is { } child)
+            {
+                Resolve(child, scope);
+                if (m.Projection && (!child.Map.Projection || b.Kind != BindingKind.Nested))
+                    issues.Add(new(7, m.Site, $"Nested projection requires a projectable object mapping for '{b.Name}'."));
+            }
+            if (b.Service != null) AddService(b.Service);
+        }
+        foreach (var key in m.Includes)
+            if (Find(key) is { } child) Resolve(child, scope);
+        if (m.Converter != null) AddService(m.Converter);
+        if (m.TryConverter != null) AddService(m.TryConverter);
+
+        void AddService(string type)
+        {
+            if (!route.Services.Contains(type)) route.Services.Add(type);
+        }
+        foreach (var child in route.Dependencies.Values)
+            foreach (var type in child.Services) AddService(type);
+        active.Remove(route);
+        complete.Add(route);
+    }
+}

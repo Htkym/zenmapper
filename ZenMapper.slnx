@@ -1,5 +1,8 @@
 <Solution>
   <Project Path="src/ZenMapper/ZenMapper.csproj" />
   <Project Path="src/ZenMapper.Abstractions/ZenMapper.Abstractions.csproj" />
+  <Project Path="src/ZenMapper.SourceGenerator/ZenMapper.SourceGenerator.csproj" />
+  <Project Path="tests/ZenMapper.Allocation.Tests/ZenMapper.Allocation.Tests.csproj" />
+  <Project Path="tests/ZenMapper.Generator.Tests/ZenMapper.Generator.Tests.csproj" />
   <Project Path="tests/ZenMapper.Tests/ZenMapper.Tests.csproj" />
 </Solution>
