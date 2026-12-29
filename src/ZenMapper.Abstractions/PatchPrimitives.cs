@@ -60,6 +60,10 @@ public readonly struct PatchValue<T> : IEquatable<PatchValue<T>>
             : _value;
     }
 
+    /// <summary>Returns the stored value or the type default when the field was omitted.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public T? GetValueOrDefault() => _value;
+
     /// <summary>Returns the fallback only for an omitted field.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public T? GetValueOrDefault(T? defaultValue = default)

@@ -1,4 +1,3 @@
-using System;
 using System.Linq;
 
 namespace ZenMapper.SourceGenerator;
@@ -40,10 +39,8 @@ internal sealed partial class DirectMapEmitter
         var constraint = guarded ? $" where TGuard : struct, global::ZenMapper.IPatchGuard<{map.Target}>" : "";
         var result = $"global::ZenMapper.PatchResult<{map.Target}>";
         var returns = fallible ? $"global::ZenMapper.MapResult<{result}>" : result;
-        var name = (fallible ? "TryPatch" : "Patch") + route.Name;
-        if (!guarded && !map.TryMap) code.Line(Code.Inline);
-        code.Open($"{route.Visibility} static {returns} {name}{generics}(in {map.Source} source, {map.Target} destination{guard}{route.Parameters}){constraint}");
-        CheckSource();
+        OpenDirectMethod(returns, fallible ? "TryPatch" : "Patch", !guarded && !map.TryMap ? Code.Inline : null,
+            $", {map.Target} destination{guard}", guarded ? ", destination, ref guard" : ", destination", generics, constraint);
         code.Line(DestinationGuard);
         if (map.TryMap) Preflight(fallible ? result : null);
         var high = members.Any(b => b.Bit >= 64 && b.Bit < 128);
@@ -97,8 +94,7 @@ internal sealed partial class DirectMapEmitter
         }
         var condition = b.Type switch
         {
-            "string" => $"!string.Equals({current}, candidate, StringComparison.Ordinal)",
-            "int" or "bool" or "char" or "byte" or "sbyte" or "long" or "uint" or "ulong" or "short" or "ushort" or "decimal"
+            "string" or "int" or "bool" or "char" or "byte" or "sbyte" or "long" or "uint" or "ulong" or "short" or "ushort" or "decimal"
                 => $"{current} != candidate",
             _ => $"!EqualityComparer<{Type(b)}>.Default.Equals({current}, candidate)"
         };

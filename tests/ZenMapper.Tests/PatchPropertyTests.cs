@@ -102,6 +102,23 @@ public sealed class PatchPropertyTests
     }
 
     [Fact]
+    public void ReferenceRoutesBindToDelegatesAndKeepExplicitInCalls()
+    {
+        Func<PatchRequest, Cart, PatchResult<Cart>> apply = EditProfileMaps.PatchCart;
+        Func<OptionalNumbers, MapResult<NarrowNumbers>> parse = EditProfileMaps.TryMapToNarrowNumbers;
+        var cart = new Cart { Coupon = "é" };
+        var request = new PatchRequest(default, new string('é', 1));
+        Assert.False(apply(request, cart).HasChanges);
+        Assert.Equal(1, cart.CouponWrites);
+        request = request with { Coupon = "é" };
+        Assert.True(EditProfileMaps.PatchCart(in request, cart).Contains(CartMembers.Coupon));
+        Assert.Equal(2, cart.CouponWrites);
+        var numbers = new OptionalNumbers(23, 7.5);
+        Assert.Equal(new NarrowNumbers(23, 7), parse(numbers).Value);
+        Assert.Equal(parse(numbers).Value, EditProfileMaps.TryMapToNarrowNumbers(in numbers).Value);
+    }
+
+    [Fact]
     public void OptionalNumericConversionsPreserveNullAndCheckPresentValues()
     {
         Assert.Equal(new NarrowNumbers(null, -1), EditProfileMaps.TryMapToNarrowNumbers(new(null, null)).Value);

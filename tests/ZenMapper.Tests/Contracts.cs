@@ -8,18 +8,21 @@ namespace ZenMapper.Tests;
 
 public sealed class Contracts
 {
-    [Fact]
-    public void PatchJsonPreservesOmissionNullAndValue()
+    [Theory]
+    [InlineData("{}", false, null)]
+    [InlineData("""{"Name":null}""", true, null)]
+    [InlineData("""{"Name":"A"}""", true, "A")]
+    public void PatchJsonPreservesOmissionNullAndValue(string json, bool specified, string? value)
     {
         var info = JsonModel.Default.Request;
-        foreach (var json in new[] { "{}", """{"Name":null}""", """{"Name":"A"}""" })
-        {
-            var request = JsonSerializer.Deserialize(json, info)!;
-            Assert.Equal(json, JsonSerializer.Serialize(request, info));
-            if (json == "{}") Assert.Throws<InvalidOperationException>(() => request.Name.Value);
-            else if (json.Contains("null", StringComparison.Ordinal)) Assert.True(request.Name.IsNull);
-            else Assert.Equal("A", request.Name.Value);
-        }
+        var request = JsonSerializer.Deserialize(json, info)!;
+        Assert.Equal(json, JsonSerializer.Serialize(request, info));
+        Func<string?> read = request.Name.GetValueOrDefault;
+        Assert.Equal(value, read());
+        Assert.Equal(specified ? value : "fallback", request.Name.GetValueOrDefault("fallback"));
+        if (specified) Assert.Equal(value, request.Name.Value);
+        else Assert.Throws<InvalidOperationException>(() => request.Name.Value);
+        Assert.Equal(specified && value is null, request.Name.IsNull);
     }
 
     [Fact]
