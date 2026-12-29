@@ -27,6 +27,12 @@ public sealed class ComputedPatch : PatchFields
     public override PatchValue<int> Quantity => ++Reads == 1 ? 5 : 6;
 }
 
+public sealed class HiddenPatch : PatchFields
+{
+    public int Reads { get; private set; }
+    internal new PatchValue<string> Coupon => ++Reads == 1 ? "first" : "second";
+}
+
 public sealed record Raw(string Id, string Date, string Day, long Small);
 public sealed record OptionalNumbers(long? Small, double? Quantity);
 public readonly record struct NarrowNumbers(short? Small, int Quantity);
@@ -43,6 +49,7 @@ public sealed class EditProfile : Profile
     {
         CreateMap<PatchRequest, Cart>().EnablePatch();
         CreateMap<PatchFields, Cart>().EnablePatch();
+        CreateMap<HiddenPatch, Cart>().EnablePatch();
         CreateMap<OptionalNumbers, NarrowNumbers>()
             .ForMember(d => d.Quantity, o => o.NullSubstitute(-1))
             .EnableTryMap();
@@ -123,6 +130,16 @@ public sealed class PatchPropertyTests
         Assert.Equal(1, patch.Reads);
         Assert.Equal((5, "first"), (cart.Quantity, cart.Coupon));
         Assert.Equal(2, result.Mask.ChangedCount);
+    }
+
+    [Fact]
+    public void PatchSnapshotsAGetterThatHidesAnInheritedAutoProperty()
+    {
+        var patch = new HiddenPatch();
+        var cart = new Cart();
+        EditProfileMaps.PatchCart(patch, cart);
+        Assert.Equal(1, patch.Reads);
+        Assert.Equal("first", cart.Coupon);
     }
 
     [Fact]

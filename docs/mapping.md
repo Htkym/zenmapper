@@ -60,7 +60,7 @@ public sealed class Tickets : Profile
 }
 ```
 
-Call `TicketsMaps.PatchTicket(edit, ticket)` and test `result.Contains(TicketMembers.Note)`. The mapper reads the requested field once. A missing field skips the getter on the destination. An equal value skips its setter. Strings use ordinal comparison.
+Call `TicketsMaps.PatchTicket(edit, ticket)` and test `result.Contains(TicketMembers.Note)`. The mapper evaluates a computed or virtual getter once. For an init-only auto-property declared on the source type, it reads the value only when the field is present. A missing field skips the getter on the destination. An equal value skips its setter. Strings use ordinal comparison.
 
 | Input | State | Effect on a nullable destination |
 | --- | --- | --- |

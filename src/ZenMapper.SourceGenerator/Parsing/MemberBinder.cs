@@ -216,7 +216,8 @@ internal sealed partial class ProfileSyntaxParser
                 {
                     IsVirtual: false, IsOverride: false, IsAbstract: false, IsExtern: false, IsPartialDefinition: false,
                     SetMethod: null or { IsInitOnly: true }, GetMethod.DeclaringSyntaxReferences.Length: 1
-                } property && property.GetMethod.DeclaringSyntaxReferences[0].GetSyntax() is AccessorDeclarationSyntax
+                } property && SymbolEqualityComparer.Default.Equals(property.ContainingType, d.Source) &&
+                    property.GetMethod.DeclaringSyntaxReferences[0].GetSyntax() is AccessorDeclarationSyntax
                     { Body: null, ExpressionBody: null }
             };
         }
