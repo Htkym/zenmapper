@@ -15,7 +15,7 @@ namespace ZenMapper.CodeFixes;
 [ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(EnableMappingCodeFixProvider)), Shared]
 public sealed class EnableMappingCodeFixProvider : CodeFixProvider
 {
-    public override ImmutableArray<string> FixableDiagnosticIds => ["ZMAP0003", "ZMAP0007", "ZMAP0008"];
+    public override ImmutableArray<string> FixableDiagnosticIds => ["ZMAP0002", "ZMAP0003", "ZMAP0007", "ZMAP0008"];
 
     public override FixAllProvider? GetFixAllProvider() => null;
 
@@ -26,16 +26,26 @@ public sealed class EnableMappingCodeFixProvider : CodeFixProvider
             if (!diagnostic.Properties.TryGetValue("Enable", out var option) ||
                 option is not ("EnableProjection" or "EnablePatch" or "EnableTryMap")) continue;
             var token = context.CancellationToken;
-            var chain = await FindMapAsync(context.Document, diagnostic, token).ConfigureAwait(false);
+            var declaration = diagnostic.Id == "ZMAP0002";
+            var chain = declaration
+                ? (await context.Document.GetSyntaxRootAsync(token).ConfigureAwait(false))?.FindNode(diagnostic.Location.SourceSpan)
+                    as InvocationExpressionSyntax
+                : await FindMapAsync(context.Document, diagnostic, token).ConfigureAwait(false);
             if (chain == null || context.Document.Project.GetDocument(chain.SyntaxTree) is not { } profile) continue;
             var root = await chain.SyntaxTree.GetRootAsync(token).ConfigureAwait(false);
             var enabled = SyntaxFactory.InvocationExpression(SyntaxFactory.MemberAccessExpression(
                 SyntaxKind.SimpleMemberAccessExpression, chain.WithoutTrailingTrivia(), SyntaxFactory.IdentifierName(option)))
                 .WithTrailingTrivia(chain.GetTrailingTrivia());
             var changed = profile.WithSyntaxRoot(root.ReplaceNode(chain, enabled));
-            var compilation = await changed.Project.GetCompilationAsync(token).ConfigureAwait(false);
-            if (!diagnostic.Properties.TryGetValue("Route", out var route) ||
-                compilation?.GetTypeByMetadataName(diagnostic.Properties["Mapper"]!)?.Interfaces.Any(i =>
+            var model = await changed.GetSemanticModelAsync(token).ConfigureAwait(false);
+            if (model == null) continue;
+            if (declaration)
+            {
+                if (option != "EnableTryMap" || model.GetEnclosingSymbol(chain.SpanStart, token)?.ContainingType is not { } owner ||
+                    model.Compilation.GetTypeByMetadataName(owner.ToDisplayString() + "Maps") == null) continue;
+            }
+            else if (!diagnostic.Properties.TryGetValue("Route", out var route) ||
+                model.Compilation.GetTypeByMetadataName(diagnostic.Properties["Mapper"]!)?.Interfaces.Any(i =>
                     i.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) == route) != true) continue;
             context.RegisterCodeFix(CodeAction.Create($"Add .{option}() to the map",
                 _ => Task.FromResult(changed.Project.Solution), option), diagnostic);

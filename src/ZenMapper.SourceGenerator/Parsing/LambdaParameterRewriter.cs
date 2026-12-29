@@ -65,4 +65,7 @@ internal sealed class LambdaParameterRewriter(SemanticModel model, ISymbol[] par
         throw new Unsupported("Profile instances cannot be captured.");
 }
 
-internal sealed class Unsupported(string message) : Exception(message);
+internal sealed class Unsupported(string message, Site? missingTryMap = null) : Exception(message)
+{
+    public Site? MissingTryMap { get; } = missingTryMap;
+}

@@ -9,10 +9,11 @@ internal sealed record Site(string Path, int Start, int Length)
     public static Site Of(SyntaxNode node) => new(node.SyntaxTree.FilePath, node.SpanStart, node.Span.Length);
 }
 
-internal sealed record Issue(int Number, Site Site, string Message, string? Member = null)
+internal sealed record Issue(int Number, Site Site, string Message, string? Member = null, bool MissingTryMap = false)
 {
     public Diagnostic Create(SyntaxTree tree) => Diagnostic.Create(Diagnostics.Get(Number),
         Location.Create(tree, new TextSpan(Site.Start, Site.Length)),
+        MissingTryMap ? ImmutableDictionary<string, string?>.Empty.Add("Enable", "EnableTryMap") :
         Member == null ? null : ImmutableDictionary<string, string?>.Empty.Add("Member", Member), Message);
 }
 

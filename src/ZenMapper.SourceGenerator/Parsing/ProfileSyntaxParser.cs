@@ -207,7 +207,8 @@ internal sealed partial class ProfileSyntaxParser(SemanticModel model)
         }
         catch (Unsupported ex)
         {
-            issues.Add(new(projecting ? 7 : 2, site, ex.Message));
+            issues.Add(new(projecting ? 7 : 2, ex.MissingTryMap ?? site, ex.Message,
+                MissingTryMap: !projecting && ex.MissingTryMap != null));
         }
     }
 

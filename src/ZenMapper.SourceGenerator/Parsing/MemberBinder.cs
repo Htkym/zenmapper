@@ -251,7 +251,7 @@ internal sealed partial class ProfileSyntaxParser
         b = b with { SourceNullable = maybeNull };
         if (rule?.Parse == true || d.Try && source.SpecialType == SpecialType.System_String && underlying.SpecialType != SpecialType.System_String)
         {
-            if (!d.Try) throw new Unsupported("TryParseFrom requires EnableTryMap().");
+            if (!d.Try) throw new Unsupported("TryParseFrom requires EnableTryMap().", d.Reverse ? null : site);
             if (b.Fallback != null) throw new Unsupported("Apply the fallback in the input selector before parsing.");
             return b with { Kind = BindingKind.Parse, Parse = ParseMethod(underlying), ErrorCode = rule?.Error ?? "Map.Parse" + underlying.Name };
         }

@@ -349,6 +349,47 @@ public sealed class CodeFixTests
     }
 
     [Fact]
+    public async Task EnableTryMapAtTheFailingParseRule()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = WithGenerator(CreateDocument(workspace, """
+            using ZenMapper;
+            public record Item(string Text);
+            public class Dto { public int Id { get; set; } }
+            public class Orders : Profile
+            {
+                public Orders() => CreateMap<Item, Dto>().ForMember(d => d.Id, o => o.TryParseFrom(s => s.Text));
+            }
+            public class Api
+            {
+                public void Run(IMapper mapper, Item source) => mapper.TryMap<Item, Dto>(source);
+            }
+            """));
+        var diagnostic = Assert.Single(await Analyze(document));
+        Assert.Equal("ZMAP0002", diagnostic.Id);
+        var changed = await Apply(document, new EnableMappingCodeFixProvider(), [diagnostic]);
+        Assert.Contains("o.TryParseFrom(s => s.Text)).EnableTryMap();", (await changed.GetTextAsync(Token)).ToString());
+        Assert.Empty(await AnalyzeGenerated(changed));
+    }
+
+    [Theory]
+    [InlineData("CreateMap<Item, Dto>().ForMember(d => d.Id, o => o.TryParseFrom(s => s.Text)).AfterMap((s, d) => d.Id++);")]
+    [InlineData("if (System.Environment.UserInteractive) CreateMap<Item, Dto>();")]
+    public async Task UnsupportedProfilesDoNotSuggestTryMap(string statement)
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = WithGenerator(CreateDocument(workspace, $$"""
+            using ZenMapper;
+            public record Item(string Text);
+            public class Dto { public int Id { get; set; } }
+            public class Orders : Profile { public Orders() { {{statement}} } }
+            """));
+        var diagnostic = Assert.Single(await Analyze(document));
+        Assert.Equal("ZMAP0002", diagnostic.Id);
+        Assert.Empty(await Actions(document, new EnableMappingCodeFixProvider(), diagnostic));
+    }
+
+    [Fact]
     public async Task EnableProjectionInTheRequestedCompositionAcrossDocuments()
     {
         using var workspace = new AdhocWorkspace();
