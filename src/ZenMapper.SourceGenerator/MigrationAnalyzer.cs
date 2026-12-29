@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -105,23 +107,24 @@ public sealed class MigrationAnalyzer : DiagnosticAnalyzer
         INamedTypeSymbol profile, ref bool supported)
     {
         var expression = node is ExpressionStatementSyntax statement ? statement.Expression : node;
+        var steps = new Stack<(InvocationExpressionSyntax Call, IMethodSymbol Method)>();
         while (expression is InvocationExpressionSyntax call)
         {
-            if (context.SemanticModel.GetSymbolInfo(call, context.CancellationToken).Symbol is IMethodSymbol method &&
-                method.Name == "CreateMap" && SymbolEqualityComparer.Default.Equals(method.ContainingType, profile))
+            var method = context.SemanticModel.GetSymbolInfo(call, context.CancellationToken).Symbol as IMethodSymbol;
+            if (method?.Name == "CreateMap" && SymbolEqualityComparer.Default.Equals(method.ContainingType, profile))
             {
                 if (method.Arity != 2) break;
-                supported &= call.ArgumentList.Arguments.Count == 0 && call.Expression is GenericNameSyntax;
+                supported &= call.ArgumentList.Arguments.Count == 0 && call.Expression is GenericNameSyntax &&
+                    method.TypeArguments.All(t => t is INamedTypeSymbol { IsRefLikeType: false } && CanName(t)) &&
+                    SupportedSteps(context, steps);
                 return true;
             }
 
             if (call.Expression is not MemberAccessExpressionSyntax member) break;
-            supported &= member.Name.Identifier.ValueText switch
-            {
-                "ReverseMap" => call.ArgumentList.Arguments.Count == 0,
-                "ForMember" => SupportedMember(context, call),
-                _ => false
-            };
+            if (method == null || method.IsExtensionMethod || method.ContainingType.Space() != "AutoMapper" ||
+                call.ArgumentList.Arguments.Any(a => a.NameColon != null))
+                supported = false;
+            else steps.Push((call, method));
             expression = member.Expression;
         }
 
@@ -130,12 +133,64 @@ public sealed class MigrationAnalyzer : DiagnosticAnalyzer
         return false;
     }
 
-    private static bool SupportedMember(SyntaxNodeAnalysisContext context, InvocationExpressionSyntax call)
+    private static bool SupportedSteps(SyntaxNodeAnalysisContext context,
+        Stack<(InvocationExpressionSyntax Call, IMethodSymbol Method)> steps)
+    {
+        var seen = new HashSet<string>();
+        var bindings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var reverse = false;
+        foreach (var (call, method) in steps)
+        {
+            var args = call.ArgumentList.Arguments;
+            if (method.Name == "ReverseMap")
+            {
+                if (reverse || args.Count != 0) return false;
+                reverse = true;
+                seen.Clear();
+                bindings.Clear();
+                continue;
+            }
+            if (method.Name is "ForMember" or "ForCtorParam")
+            {
+                if (!SupportedMember(context, call, method, bindings)) return false;
+                continue;
+            }
+            if (reverse && (method.Name != "ConstructUsing" ||
+                context.Compilation.GetTypeByMetadataName("ZenMapper.ReverseMapExpression`2")?.GetMembers(method.Name).Length != 1))
+                return false;
+            if (method.Name != "Include" && !seen.Add(method.Name)) return false;
+            var valid = method.Name switch
+            {
+                "Include" or "IncludeBase" => method.Arity == 2 && args.Count == 0,
+                "BeforeMap" or "AfterMap" => args.Count == 1 &&
+                    SupportedLambda(context, args[0].Expression, method, hook: true),
+                "ConstructUsing" or "ConvertUsing" => (method.Name != "ConvertUsing" || steps.Count == 1) &&
+                    args.Count == 1 && SupportedLambda(context, args[0].Expression, method),
+                _ => false
+            };
+            if (!valid) return false;
+        }
+        return true;
+    }
+
+    private static bool SupportedLambda(SyntaxNodeAnalysisContext context, ExpressionSyntax expression,
+        IMethodSymbol method, bool hook = false)
+    {
+        var model = context.SemanticModel;
+        return expression is LambdaExpressionSyntax lambda && lambda.AsyncKeyword.IsKind(SyntaxKind.None) &&
+            (lambda.Body is ExpressionSyntax || hook && !lambda.Body.DescendantNodes().OfType<ReturnStatementSyntax>().Any()) &&
+            model.GetSymbolInfo(lambda, context.CancellationToken).Symbol is IMethodSymbol signature &&
+            signature.Parameters.Length == (hook ? 2 : 1) &&
+            SymbolEqualityComparer.Default.Equals(signature.Parameters[0].Type, method.ContainingType.TypeArguments.FirstOrDefault()) &&
+            model.AnalyzeDataFlow(lambda) is { Succeeded: true, CapturedInside.IsEmpty: true };
+    }
+
+    private static bool SupportedMember(SyntaxNodeAnalysisContext context, InvocationExpressionSyntax call,
+        IMethodSymbol method, HashSet<string> bindings)
     {
         var args = call.ArgumentList.Arguments;
-        if (args.Count != 2 || args.Any(a => a.NameColon != null) ||
-            args[0].Expression is not LambdaExpressionSyntax { Body: MemberAccessExpressionSyntax target } selector ||
-            args[1].Expression is not LambdaExpressionSyntax config) return false;
+        if (args.Count != 2 || args[1].Expression is not LambdaExpressionSyntax config ||
+            !config.AsyncKeyword.IsKind(SyntaxKind.None)) return false;
 
         var model = context.SemanticModel;
         var token = context.CancellationToken;
@@ -143,27 +198,52 @@ public sealed class MigrationAnalyzer : DiagnosticAnalyzer
             model.GetSymbolInfo(receiver, token).Symbol is IParameterSymbol p &&
             SymbolEqualityComparer.Default.Equals(p.ContainingSymbol, model.GetSymbolInfo(lambda, token).Symbol);
 
-        if (!IsReceiver(target.Expression, selector) ||
-            model.GetSymbolInfo(target, token).Symbol is not IPropertySymbol property) return false;
+        IPropertySymbol? property = null;
+        string? parameter = null;
+        if (method.Name == "ForCtorParam")
+        {
+            if (model.GetConstantValue(args[0].Expression, token) is not { Value: string name } ||
+                !bindings.Add(name)) return false;
+            parameter = name;
+        }
+        else
+        {
+            if (args[0].Expression is not LambdaExpressionSyntax { Body: MemberAccessExpressionSyntax target } selector ||
+                target.Expression is not IdentifierNameSyntax || !IsReceiver(target.Expression, selector) ||
+                model.GetSymbolInfo(target, token).Symbol is not IPropertySymbol { DeclaredAccessibility: Accessibility.Public } p ||
+                !bindings.Add(p.Name)) return false;
+            property = p;
+        }
         var options = config.Body is BlockSyntax block ? block.Statements.Cast<SyntaxNode>().ToArray() : [config.Body];
         if (options.Length == 0) return false;
+        var seen = new HashSet<string>();
         foreach (var item in options)
         {
             var expression = item is ExpressionStatementSyntax statement ? statement.Expression : item;
             if (expression is not InvocationExpressionSyntax option ||
                 option.Expression is not MemberAccessExpressionSyntax { Name: IdentifierNameSyntax name } access ||
-                !IsReceiver(access.Expression, config)) return false;
+                !IsReceiver(access.Expression, config) || !seen.Add(name.Identifier.ValueText) ||
+                model.GetSymbolInfo(option, token).Symbol is not IMethodSymbol { IsExtensionMethod: false } ||
+                property == null && name.Identifier.ValueText != "MapFrom") return false;
             var values = option.ArgumentList.Arguments;
             if (name.Identifier.ValueText == "Ignore") return options.Length == 1 && values.Count == 0;
             if (values.Count != 1 || values[0].NameColon != null) return false;
             var value = values[0].Expression;
             switch (name.Identifier.ValueText)
             {
-                case "MapFrom" when value is LambdaExpressionSyntax { Body: ExpressionSyntax } lambda &&
-                    model.GetSymbolInfo(lambda, token).Symbol is IMethodSymbol { Parameters.Length: 1 } &&
-                    model.AnalyzeDataFlow(lambda) is { Succeeded: true, CapturedInside.IsEmpty: true }:
+                case "MapFrom" when value is LambdaExpressionSyntax { Body: ExpressionSyntax from } &&
+                    SupportedLambda(context, value, method):
+                    if (parameter != null && (method.ContainingType.TypeArguments[1] is not INamedTypeSymbol destination ||
+                        !destination.InstanceConstructors.Any(c => c.DeclaredAccessibility == Accessibility.Public &&
+                            c.Parameters.Any(p => string.Equals(p.Name, parameter, StringComparison.OrdinalIgnoreCase) &&
+                                model.ClassifyConversion(from, p.Type).IsImplicit))))
+                        return false;
                     break;
-                case "NullSubstitute" when model.ClassifyConversion(value, property.Type).IsImplicit &&
+                case "PreCondition" or "Condition" when property is
+                    { IsRequired: false, SetMethod: { IsInitOnly: false, DeclaredAccessibility: Accessibility.Public } } &&
+                    SupportedLambda(context, value, method):
+                    break;
+                case "NullSubstitute" when property != null && model.ClassifyConversion(value, property.Type).IsImplicit &&
                     (model.GetConstantValue(value, token).HasValue ||
                      model.GetSymbolInfo(value, token).Symbol is IFieldSymbol { IsStatic: true, IsReadOnly: true }):
                     break;
