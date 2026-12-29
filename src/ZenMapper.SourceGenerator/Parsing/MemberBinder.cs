@@ -211,7 +211,9 @@ internal sealed partial class ProfileSyntaxParser
             }
             b = b with
             {
-                Expression = memory, Projection = projected, Kind = path.Length > 1 ? BindingKind.Flattened : BindingKind.Direct,
+                Expression = memory,
+                Projection = projected,
+                Kind = path.Length > 1 ? BindingKind.Flattened : BindingKind.Direct,
                 StablePatch = source.IsPatch() && path.Length == 1 && path[0] is IPropertySymbol
                 {
                     IsVirtual: false, IsOverride: false, IsAbstract: false, IsExtern: false, IsPartialDefinition: false,
