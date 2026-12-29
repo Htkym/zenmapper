@@ -122,15 +122,15 @@ internal static class Paired
         Compare("M13-points", scopedValueCollection,
             (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedValueCollection.Manual(); },
             (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedValueCollection.ZenMapper(); });
-        using var manualUpdate = new ScopedUpdateBenchmarks();
+        using var scopedManualUpdate = new ScopedUpdateBenchmarks();
         using var scopedUpdate = new ScopedUpdateBenchmarks();
         Compare("M13-update", scopedUpdate,
-            (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = manualUpdate.Manual(); },
+            (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedManualUpdate.Manual(); },
             (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedUpdate.ZenMapper(); });
-        using var manualBuffer = new ScopedBufferBenchmarks();
+        using var scopedManualBuffer = new ScopedBufferBenchmarks();
         using var scopedBuffer = new ScopedBufferBenchmarks();
         Compare("M13-buffer", scopedBuffer,
-            (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = manualBuffer.Manual(); },
+            (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedManualBuffer.Manual(); },
             (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedBuffer.ZenMapper(); });
         using var scopedArray = new ScopedArrayBenchmarks();
         Compare("M13-array", scopedArray,
