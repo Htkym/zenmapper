@@ -7,7 +7,7 @@ internal static partial class CompositionMapperEmitter
 {
     public static string Emit(CompositionPlanModel config, Route[] routes)
     {
-        var code = new Code(config.Namespace);
+        var code = new Code(config.Namespace, new[] { "using Microsoft.Extensions.DependencyInjection;" });
         var name = config.Name;
         var visibility = config.Public ? "public" : "internal";
         var services = routes.SelectMany(r => r.Services).Distinct().ToList();
@@ -54,7 +54,7 @@ internal static partial class CompositionMapperEmitter
             EmitCreate($"{s}[]", $"{t}[]", $"{method}Array(source{args})");
             code.Line($"void global::ZenMapper.ITypedBufferMapper<{s}, {t}>.MapInto(ReadOnlySpan<{s}> source, Span<{t}> destination) => {r.Prefix}MapIntoSpan(source, destination{args});");
             if (r.Map.Projection)
-                code.Line($"static global::System.Linq.Expressions.Expression<Func<{s}, {t}>> global::ZenMapper.ITypedProjector<{s}, {t}>.Projection => {r.Prefix}{r.Map.SourceName}To{r.Name}Projection;");
+                code.Line($"static global::System.Linq.Expressions.Expression<Func<{s}, {t}>> global::ZenMapper.ITypedProjector<{s}, {t}>.Projection => {r.Prefix}{r.PairName}Projection;");
             if (r.Map.TryMap)
                 code.Line($"global::ZenMapper.MapResult<{t}> global::ZenMapper.ITypedFallibleMapper<{s}, {t}>.TryMap(in {s} source) => {r.Prefix}TryMapTo{r.Name}(source{args});");
             if (r.Map.Patch)
@@ -71,8 +71,10 @@ internal static partial class CompositionMapperEmitter
                 code.Line($"void global::ZenMapper.ITypedUpdater<{s}, {t}>.MapInto(in {s} source, {t} destination) => {r.Prefix}MapInto{r.Name}(source, destination{args});");
             }
         }
+        code.Summary("Maps the registered source and destination type pair.");
         code.Line(Code.Inline);
         code.Line("public D Map<S, D>(in S source) => ((global::ZenMapper.IMapper)this).Map<S, D>(in source);");
+        code.Summary("Selects a mapping by the runtime source type.");
         code.Open("public D Map<D>(object source)");
         code.Line("ArgumentNullException.ThrowIfNull(source);");
         for (var i = 0; i < routes.Length; i++)
@@ -85,17 +87,22 @@ internal static partial class CompositionMapperEmitter
         }
         code.Line("throw new InvalidOperationException($\"No mapping from {source.GetType()} to {typeof(D)}.\");");
         code.Close();
+        code.Summary("Updates an existing destination using the exact registered type pair.");
         code.Line(Code.Inline);
         code.Line("public void MapInto<S, D>(in S source, D destination) => ((global::ZenMapper.IMapper)this).MapInto<S, D>(in source, destination);");
+        code.Summary("Maps a sequence into an existing destination buffer.");
         code.Line("public void MapInto<S, D>(ReadOnlySpan<S> source, Span<D> destination) => ((global::ZenMapper.IMapper)this).MapInto<S, D>(source, destination);");
+        code.Summary("Applies the patch and returns the changed destination members.");
         code.Line("public global::ZenMapper.PatchResult<D> Patch<S, D>(in S source, D destination) => ((global::ZenMapper.IMapper)this).Patch<S, D>(in source, destination);");
+        code.Summary("Returns the mapped value or the conversion errors.");
         code.Line("public global::ZenMapper.MapResult<D> TryMap<S, D>(in S source) => ((global::ZenMapper.IMapper)this).TryMap<S, D>(in source);");
+        code.Summary("Applies a registered projection to the query.");
         code.Open("public IQueryable<D> ProjectTo<S, D>(IQueryable<S> query)");
         code.Line("ArgumentNullException.ThrowIfNull(query);");
         foreach (var r in routes.Where(r => r.Map.Projection))
         {
             var m = r.Map;
-            code.Line($"if (typeof(S) == typeof({m.Source}) && typeof(D) == typeof({m.Target})) return (IQueryable<D>)(object)((IQueryable<{m.Source}>)(object)query).Select({r.Prefix}{m.SourceName}To{r.Name}Projection);");
+            code.Line($"if (typeof(S) == typeof({m.Source}) && typeof(D) == typeof({m.Target})) return (IQueryable<D>)(object)((IQueryable<{m.Source}>)(object)query).Select({r.Prefix}{r.PairName}Projection);");
         }
         code.Line("throw new InvalidOperationException($\"No registered mapping for this operation from {typeof(S)} to {typeof(D)}.\");");
         code.Close();
@@ -103,6 +110,7 @@ internal static partial class CompositionMapperEmitter
 
         var extension = name == "AppZenMapper" ? "AddZenMapper" : "Add" + name;
         code.Open($"{visibility} static class {name}ServiceCollectionExtensions");
+        code.Summary("Registers this mapper and resolves its dependencies from the service provider.");
         code.Open($"public static IServiceCollection {extension}(this IServiceCollection services)");
         code.Line("ArgumentNullException.ThrowIfNull(services);");
         var factory = name + ".Default";

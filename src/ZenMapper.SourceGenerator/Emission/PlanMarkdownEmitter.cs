@@ -25,6 +25,12 @@ internal static class PlanMarkdownEmitter
             text.AppendLine();
             text.AppendLine($"## {route.Owner.Name} · {m.Source} → {m.Target}");
             text.AppendLine();
+            if (route.Name != m.TargetName || route.PairAlias != null)
+            {
+                var projection = m.Projection ? $" · `{route.Owner.Name}Maps.{route.PairName}Projection`" : "";
+                text.AppendLine($"`{route.Owner.Name}Maps.MapTo{route.Name}`{projection}");
+                text.AppendLine();
+            }
             text.AppendLine("| Target Member | Bit | Kind | Source Expression | Null / Fallback | Copy | Paths |");
             text.AppendLine("| --- | ---: | --- | --- | --- | --- | --- |");
             var enabled = string.Join(", ", paths);

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -36,11 +37,13 @@ internal sealed class Route(ProfilePlan owner, TypeMapPlanModel map)
     public TypeMapPlanModel Map = map;
     public readonly Dictionary<Pair, Route> Dependencies = [];
     public readonly List<string> Services = [];
-    public bool QualifyProjector;
+    public string? ProjectorAlias;
     public bool HasFailures;
     public bool NestedFailure(MemberBindingPlan binding) => binding.Nested != null && Dependencies[binding.Nested].HasFailures;
     public string Prefix => Owner.FullName + "Maps.";
-    public string Name => Map.TargetName;
+    public string Name { get; set; } = map.TargetName;
+    public string? PairAlias;
+    public string PairName => PairAlias ?? Map.SourceName + "To" + Name;
     public string Parameters => string.Concat(Services.Select((type, i) => $", {type} service{i}"));
     public string Arguments => string.Concat(Services.Select((_, i) => $", service{i}"));
     public string Service(string type) => "service" + Services.IndexOf(type);
@@ -91,8 +94,7 @@ internal sealed class MappingGraph
                 if (route.Dependencies.Values.Any(r => !group.Routes.Contains(r)))
                     issues.Add(new(3, route.Map.Site, $"Register all nested maps in '{group.Config.Name}'."));
         if (HasErrors()) return new(default, issues.ToArray());
-        foreach (var group in routes.Where(r => r.Map.Projection).GroupBy(r => (r.Owner.Namespace, r.Map.SourceName, r.Map.TargetName)))
-            if (group.Count() > 1) foreach (var r in group) r.QualifyProjector = true;
+        AssignNames(routes);
         foreach (var profile in profiles)
         {
             var owned = routes.Where(r => r.Owner == profile).ToArray();
@@ -114,6 +116,39 @@ internal sealed class MappingGraph
     }
 
     private bool HasErrors() => issues.Any(i => Diagnostics.Get(i.Number).DefaultSeverity == DiagnosticSeverity.Error);
+
+    private static void AssignNames(Route[] routes)
+    {
+        foreach (var scope in routes.GroupBy(r => r.Owner.Namespace))
+        {
+            var names = new HashSet<string>(scope.Select(r => r.Name), StringComparer.Ordinal);
+            foreach (var group in scope.GroupBy(r => r.Map.TargetName).OrderBy(g => g.Key, StringComparer.Ordinal))
+            {
+                var targets = group.GroupBy(r => r.Map.Target).ToArray();
+                if (targets.Length == 1) continue;
+                var duplicateSignature = group.GroupBy(r => (r.Owner.FullName, r.Map.Source)).Any(g => g.Count() > 1);
+                if (!duplicateSignature && targets.Count(t => t.Any(r => r.Map.Patch)) < 2) continue;
+                foreach (var target in targets.OrderBy(g => g.Key, StringComparer.Ordinal))
+                {
+                    var name = Code.UniqueName(target.Key, names);
+                    foreach (var route in target) route.Name = name;
+                }
+            }
+            foreach (var profile in scope.GroupBy(r => r.Owner.FullName))
+            {
+                var pairs = profile.GroupBy(r => r.PairName).ToArray();
+                var reserved = new HashSet<string>(pairs.Select(g => g.Key), StringComparer.Ordinal);
+                foreach (var group in pairs.Where(g => g.Count() > 1).OrderBy(g => g.Key, StringComparer.Ordinal))
+                    foreach (var route in group.OrderBy(r => r.Map.Source, StringComparer.Ordinal).ThenBy(r => r.Map.Target, StringComparer.Ordinal))
+                        route.PairAlias = Code.UniqueName(route.Map.Source + "To" + route.Name, reserved);
+            }
+            var projectors = scope.Where(r => r.Map.Projection).GroupBy(r => r.PairName).ToArray();
+            var types = new HashSet<string>(projectors.Select(g => g.Key), StringComparer.Ordinal);
+            foreach (var group in projectors.Where(g => g.Count() > 1).OrderBy(g => g.Key, StringComparer.Ordinal))
+                foreach (var route in group.OrderBy(r => r.Owner.Name, StringComparer.Ordinal))
+                    route.ProjectorAlias = Code.UniqueName(route.Owner.Name + route.PairName, types);
+        }
+    }
 
     private void Resolve(Route route, Route[] scope)
     {

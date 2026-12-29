@@ -10,11 +10,12 @@ internal sealed partial class DirectMapEmitter
 {
     private void EmitProjection()
     {
-        var name = $"{map.SourceName}To{map.TargetName}Projection";
+        var name = route.PairName + "Projection";
         var type = $"global::System.Linq.Expressions.Expression<Func<{map.Source}, {map.Target}>>";
         code.Open($"private static class {name}Cache");
         code.Line($"internal static readonly {type} Value = static source => {Projection(route, "source")};");
         code.Close();
+        code.Summary($"Gets the query projection defined by {route.Owner.Name}.");
         code.Line($"{route.Visibility} static {type} {name} => {name}Cache.Value;");
     }
 
@@ -53,9 +54,9 @@ internal sealed partial class DirectMapEmitter
     private static void Projector(Code code, Route route)
     {
         var map = route.Map;
-        var name = $"{map.SourceName}To{map.TargetName}";
-        var prefix = route.QualifyProjector ? route.Owner.Name : "";
-        code.Open($"{route.Visibility} readonly struct {prefix}{name}Projector : global::ZenMapper.ITypedProjector<{map.Source}, {map.Target}>");
+        var name = route.PairName;
+        code.Open($"{route.Visibility} readonly struct {route.ProjectorAlias ?? name}Projector : global::ZenMapper.ITypedProjector<{map.Source}, {map.Target}>");
+        code.Summary($"Gets the query projection defined by {route.Owner.Name}.");
         code.Line($"public static global::System.Linq.Expressions.Expression<Func<{map.Source}, {map.Target}>> Projection => {route.Prefix}{name}Projection;");
         code.Close();
     }

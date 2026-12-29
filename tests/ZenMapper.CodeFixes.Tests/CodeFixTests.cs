@@ -85,14 +85,14 @@ public sealed class CodeFixTests
                         .AfterMap((s, d) => d.Number++);
 
                     CreateMap<Item, Receipt>().ForCtorParam(nameof(Receipt.Number), o => o.MapFrom(s => s.Id));
-                    CreateMap<Item, Key>().ConvertUsing(s => new Key(s.Id));
+                    CreateMap<Extra, ExtraDto>().IncludeBase<Item, Dto>();
                 }
             }
             public class ExtraOrders : Profile
             {
                 public ExtraOrders()
                 {
-                    CreateMap<Extra, ExtraDto>().IncludeBase<Item, Dto>();
+                    CreateMap<Item, Key>().ConvertUsing(s => new Key(s.Id));
                 }
             }
             """);

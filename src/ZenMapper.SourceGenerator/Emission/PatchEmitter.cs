@@ -15,12 +15,14 @@ internal sealed partial class DirectMapEmitter
             var name = map.Members[i];
             writer.Line($"public static readonly {token} {name.Id()} = new({i}, \"{name}\");");
         }
+        writer.Summary("Looks up the patch mask token for a destination member.");
         writer.Open($"public static bool TryGetMemberToken(ReadOnlySpan<char> memberName, out {token} token)");
         writer.Open("switch (memberName)");
         foreach (var name in map.Members) writer.Line($"case \"{name}\": token = {name.Id()}; return true;");
         writer.Line("default: token = default; return false;");
         writer.Close();
         writer.Close();
+        writer.Summary("Looks up the name of a destination member by its mask position.");
         writer.Open("public static bool TryGetMemberName(ushort memberId, [global::System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? memberName)");
         writer.Open("memberName = memberId switch");
         for (var i = 0; i < map.Members.Length; i++) writer.Line($"{i} => \"{map.Members[i]}\",");

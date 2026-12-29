@@ -96,11 +96,23 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
         var name = prefix + route.Name + generics;
         var signature = $"{route.Visibility} static {result} {name}";
         var inputs = $"{map.Source} source{parameters}{route.Parameters}";
+        var operation = prefix switch
+        {
+            "MapTo" => "Maps the source",
+            "MapInto" => "Updates the existing destination",
+            "TryMapTo" => "Checks conversions before constructing the result",
+            "TryPatch" => "Checks conversions before applying changes and skips omitted fields",
+            _ when generics.Length > 0 => "Skips omitted fields and restores changes if the guard rejects them",
+            _ => "Applies changed values and skips omitted fields"
+        };
+        var summary = $"{operation} using the rules in {route.Owner.Name}.";
         if (!map.ValueSource)
         {
+            code.Summary(summary);
             code.Line(Code.Inline);
             code.Line($"{signature}(in {inputs}){constraint} => {name}(source{arguments}{route.Arguments});");
         }
+        code.Summary(summary);
         if (implementation != null) code.Line(implementation);
         code.Open($"{signature}({(map.ValueSource ? "in " : "")}{inputs}){constraint}");
         CheckSource();
@@ -242,6 +254,7 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
         var access = route.Visibility;
         var suffix = route.Parameters;
         var call = $"MapTo{route.Name}(items[i]{route.Arguments})";
+        code.Summary($"Maps the input list in order using {route.Owner.Name}.");
         code.Line(Code.Inline);
         code.Open($"{access} static List<{t}> MapTo{route.Name}List(List<{s}> source{suffix})");
         code.Line(SourceGuard);
@@ -270,12 +283,14 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
         else code.Line($"for (int i = 0; i < items.Length; i++) result.Add({call});");
         code.Line("return result;");
         code.Close();
+        code.Summary($"Maps the input into a new array using {route.Owner.Name}.");
         code.Open($"{access} static {t}[] MapTo{route.Name}Array({s}[] source{suffix})");
         code.Line(SourceGuard);
         code.Line(map.Strategy == MappingStrategy.Bitwise ? $"var result = GC.AllocateUninitializedArray<{t}>(source.Length);" : $"var result = new {t}[source.Length];");
-        code.Line($"MapIntoSpan(source, result{route.Arguments});");
+        code.Line($"MapIntoSpan((ReadOnlySpan<{s}>)source, (Span<{t}>)result{route.Arguments});");
         code.Line("return result;");
         code.Close();
+        code.Summary($"Maps into the supplied destination span using {route.Owner.Name}.");
         code.Line(Code.Inline);
         code.Open($"{access} static void MapIntoSpan(ReadOnlySpan<{s}> source, Span<{t}> destination{suffix})");
         code.Line("if (destination.Length < source.Length) throw new ArgumentException(\"Destination span is shorter than source span.\", nameof(destination));");

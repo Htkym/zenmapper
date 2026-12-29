@@ -7,7 +7,7 @@ namespace ZenMapper.SourceGenerator;
 internal sealed partial class DirectMapEmitter
 {
     private string TokenBlock => Block(route);
-    private static string Block(Route r) => $"Errors{r.Map.SourceName}To{r.Map.TargetName}";
+    private static string Block(Route r) => "Errors" + r.PairName;
 
     private static IEnumerable<(int Bit, string Member, string Path, string Code, string Message)> Descriptors(Route r)
     {
