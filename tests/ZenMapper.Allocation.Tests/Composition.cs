@@ -48,6 +48,8 @@ public sealed class CompositionTests
         Assert.Equal(11, result.Amount);
         mapper.MapInto(input, result);
         Assert.Equal(9, result.Amount);
+        Assert.False(mapper is ITypedMapper<Input, object>);
+        Assert.False(mapper is ITypedUpdater<Input, ExtendedOutput>);
     }
 
     [Fact]

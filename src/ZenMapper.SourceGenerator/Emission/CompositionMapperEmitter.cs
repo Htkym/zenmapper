@@ -38,16 +38,12 @@ internal static partial class CompositionMapperEmitter
             var t = r.Map.Target;
             var args = string.Concat(r.Services.Select(svc => ", service" + services.IndexOf(svc)));
             var method = r.Prefix + "MapTo" + r.Name;
-            void EmitCreate(string from, string to, string call, bool valueDestination = false)
+            void EmitCreate(string from, string to, string call)
             {
-                var contract = $"global::ZenMapper.ITypedMapper<{from}, {to}>";
                 code.Line(Code.Inline);
-                code.Line($"{to} {contract}.Map(in {from} source) => {call};");
-                if (valueDestination) return;
-                code.Line(Code.Inline);
-                code.Line($"{to} {contract}.MapExact(in {from} source, global::System.Type destinationType) => destinationType == typeof({to}) ? {call} : throw Missing<{from}>(destinationType);");
+                code.Line($"{to} global::ZenMapper.ITypedMapper<{from}, {to}>.Map(in {from} source) => {call};");
             }
-            EmitCreate(s, t, $"{method}(source{args})", r.Map.ValueTarget);
+            EmitCreate(s, t, $"{method}(source{args})");
             EmitCreate($"List<{s}>", $"List<{t}>", $"{method}List(source{args})");
             EmitCreate($"{s}[]", $"{t}[]", $"{method}Array(source{args})");
             code.Line($"void global::ZenMapper.ITypedBufferMapper<{s}, {t}>.MapInto(ReadOnlySpan<{s}> source, Span<{t}> destination) => {r.Prefix}MapIntoSpan(source, destination{args});");
@@ -65,14 +61,8 @@ internal static partial class CompositionMapperEmitter
             }
             if (r.Map.CanUpdate)
             {
-                var update = $"global::ZenMapper.ITypedUpdater<{s}, {t}>";
-                var call = $"{r.Prefix}MapInto{r.Name}(source, destination{args});";
-                code.Line($"void {update}.MapInto(in {s} source, {t} destination) => {call}");
                 code.Line(Code.Inline);
-                code.Open($"void {update}.MapIntoExact(in {s} source, {t} destination, global::System.Type destinationType)");
-                code.Line($"if (destinationType != typeof({t})) throw Missing<{s}>(destinationType);");
-                code.Line(call);
-                code.Close();
+                code.Line($"void global::ZenMapper.ITypedUpdater<{s}, {t}>.MapInto(in {s} source, {t} destination) => {r.Prefix}MapInto{r.Name}(source, destination{args});");
             }
         }
         code.Line(Code.Inline);
@@ -101,9 +91,8 @@ internal static partial class CompositionMapperEmitter
             var m = r.Map;
             code.Line($"if (typeof(S) == typeof({m.Source}) && typeof(D) == typeof({m.Target})) return (IQueryable<D>)(object)((IQueryable<{m.Source}>)(object)query).Select({r.Prefix}{m.SourceName}To{r.Name}Projection);");
         }
-        code.Line("throw Missing<S>(typeof(D));");
+        code.Line("throw new InvalidOperationException($\"No registered mapping for this operation from {typeof(S)} to {typeof(D)}.\");");
         code.Close();
-        code.Line("private static Exception Missing<S>(global::System.Type destinationType) => new InvalidOperationException($\"No registered mapping for this operation from {typeof(S)} to {destinationType}.\");");
         code.Close();
 
         var extension = name == "AppZenMapper" ? "AddZenMapper" : "Add" + name;

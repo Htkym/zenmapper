@@ -75,6 +75,15 @@ public sealed class DispatchTests
     }
 
     [Fact]
+    public async Task MappingStreamsRejectsAnUnregisteredWiderDestination()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var mapped = AsyncEnumerable.Repeat(new Invoice(), 1).MapStreamAsync<Invoice, object>(AppZenMapper.Default, token);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => mapped.ToArrayAsync(token).AsTask());
+        Assert.Contains(typeof(object).FullName!, error.Message);
+    }
+
+    [Fact]
     public async Task MappingStreamsReadsOneItemAtATimeAndDisposesOnCancellation()
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
