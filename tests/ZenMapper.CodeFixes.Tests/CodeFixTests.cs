@@ -331,6 +331,57 @@ public sealed class CodeFixTests
     }
 
     [Fact]
+    public async Task MigrationChecksGeneratedCodeAccessibility()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = CreateDocument(workspace, """
+            using AutoMapper;
+            public class Item { public int Id { get; set; } }
+            public class Dto { public int Id { get; set; } }
+            public class Orders : Profile
+            {
+                private static void Finish(Item s, Dto d) => d.Id = s.Id;
+                public Orders() => CreateMap<Item, Dto>().AfterMap((s, d) => Finish(s, d));
+            }
+            public class Nested : Profile
+            {
+                private static class Factory { public static Dto Create() => new(); }
+                public Nested() => CreateMap<Item, Dto>().ConstructUsing(s => Factory.Create());
+            }
+            public class HiddenType : Profile
+            {
+                private class Input : Item { }
+                public HiddenType() => CreateMap<Input, Dto>();
+            }
+            public class Rule : Profile
+            {
+                private static int Limit => 42;
+                public Rule() => CreateMap<Item, Dto>().ForMember(d => d.Id, o => o.Condition(s => s.Id < Limit));
+            }
+            public class Fallback : Profile
+            {
+                private static readonly int Missing = 42;
+                public Fallback() => CreateMap<Item, Dto>().ForMember(d => d.Id, o => o.NullSubstitute(Missing));
+            }
+            public class Shared : Profile
+            {
+                public static void Start(Item s, Dto d) => d.Id = s.Id;
+                internal static void Finish(Item s, Dto d) => d.Id++;
+                public Shared() => CreateMap<Item, Dto>().BeforeMap((s, d) => Start(s, d)).AfterMap((s, d) => Finish(s, d));
+            }
+            """);
+        var diagnostics = await Analyze(document);
+        var provider = new AutoMapperProfileMigrationCodeFixProvider();
+        var manual = diagnostics.Where(d => d.Properties.ContainsKey("Manual")).ToArray();
+        Assert.Equal(5, manual.Length);
+        foreach (var diagnostic in manual)
+            Assert.Empty(await Actions(document, provider, diagnostic));
+        var migrated = await Apply(document, provider, diagnostics, all: true);
+        Assert.Contains("Shared : global::ZenMapper.Profile", (await migrated.GetTextAsync(Token)).ToString());
+        Assert.Equal(5, (await Analyze(migrated, expectMaps: true)).Length);
+    }
+
+    [Fact]
     public async Task CapturedProfileStateHasNoAutomaticMigration()
     {
         using var workspace = new AdhocWorkspace();

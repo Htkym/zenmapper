@@ -115,7 +115,7 @@ public sealed class MigrationAnalyzer : DiagnosticAnalyzer
             {
                 if (method.Arity != 2) break;
                 supported &= call.ArgumentList.Arguments.Count == 0 && call.Expression is GenericNameSyntax &&
-                    method.TypeArguments.All(t => t is INamedTypeSymbol { IsRefLikeType: false } && CanName(t)) &&
+                    method.TypeArguments.All(t => t is INamedTypeSymbol { IsRefLikeType: false } && CanName(t) && Accessible(context, t)) &&
                     SupportedSteps(context, steps);
                 return true;
             }
@@ -161,7 +161,7 @@ public sealed class MigrationAnalyzer : DiagnosticAnalyzer
             if (method.Name != "Include" && !seen.Add(method.Name)) return false;
             var valid = method.Name switch
             {
-                "Include" or "IncludeBase" => method.Arity == 2 && args.Count == 0,
+                "Include" or "IncludeBase" => method.Arity == 2 && args.Count == 0 && method.TypeArguments.All(t => Accessible(context, t)),
                 "BeforeMap" or "AfterMap" => args.Count == 1 &&
                     SupportedLambda(context, args[0].Expression, method, hook: true),
                 "ConstructUsing" or "ConvertUsing" => (method.Name != "ConvertUsing" || steps.Count == 1) &&
@@ -173,6 +173,10 @@ public sealed class MigrationAnalyzer : DiagnosticAnalyzer
         return true;
     }
 
+    private static bool Accessible(SyntaxNodeAnalysisContext context, ISymbol symbol) =>
+        symbol is not INamedTypeSymbol { IsFileLocal: true } &&
+        context.Compilation.IsSymbolAccessibleWithin(symbol, context.Compilation.Assembly);
+
     private static bool SupportedLambda(SyntaxNodeAnalysisContext context, ExpressionSyntax expression,
         IMethodSymbol method, bool hook = false)
     {
@@ -182,7 +186,11 @@ public sealed class MigrationAnalyzer : DiagnosticAnalyzer
             model.GetSymbolInfo(lambda, context.CancellationToken).Symbol is IMethodSymbol signature &&
             signature.Parameters.Length == (hook ? 2 : 1) &&
             SymbolEqualityComparer.Default.Equals(signature.Parameters[0].Type, method.ContainingType.TypeArguments.FirstOrDefault()) &&
-            model.AnalyzeDataFlow(lambda) is { Succeeded: true, CapturedInside.IsEmpty: true };
+            model.AnalyzeDataFlow(lambda) is { Succeeded: true, CapturedInside.IsEmpty: true } &&
+            lambda.Body.DescendantNodesAndSelf().OfType<ExpressionSyntax>()
+                .Where(n => n is SimpleNameSyntax or BaseObjectCreationExpressionSyntax or ElementAccessExpressionSyntax)
+                .Select(n => model.GetSymbolInfo(n, context.CancellationToken).Symbol)
+                .All(s => s == null || s.DeclaredAccessibility == Accessibility.NotApplicable || Accessible(context, s));
     }
 
     private static bool SupportedMember(SyntaxNodeAnalysisContext context, InvocationExpressionSyntax call,
@@ -245,7 +253,8 @@ public sealed class MigrationAnalyzer : DiagnosticAnalyzer
                     break;
                 case "NullSubstitute" when property != null && model.ClassifyConversion(value, property.Type).IsImplicit &&
                     (model.GetConstantValue(value, token).HasValue ||
-                     model.GetSymbolInfo(value, token).Symbol is IFieldSymbol { IsStatic: true, IsReadOnly: true }):
+                     model.GetSymbolInfo(value, token).Symbol is IFieldSymbol { IsStatic: true, IsReadOnly: true } field &&
+                     Accessible(context, field)):
                     break;
                 default: return false;
             }
