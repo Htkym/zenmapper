@@ -62,8 +62,8 @@ foreach ($id in $ids) {
                     "ZenMapper.Abstractions/$version"
                     if ($tfm -eq 'net10.0') { 'Microsoft.Extensions.DependencyInjection.Abstractions/10.0.0' }
                 }
-                'ZenMapper.ZenValidation' { "ZenMapper/$version"; 'ZenValidation.Abstractions/0.2.0' }
-                'ZenMapper.Zendiator' { "ZenMapper/$version"; 'Zendiator/2.1.0' }
+                'ZenMapper.ZenValidation' { "ZenMapper/$version"; 'ZenValidation.Abstractions/0.3.0' }
+                'ZenMapper.Zendiator' { "ZenMapper/$version"; 'Zendiator/2.2.0' }
             })
             $actual = @(foreach ($dep in $group.dependency) { "$($dep.id)/$($dep.version)" })
             if ($actual.Count -ne $expected.Count -or ($actual.Count -and (Compare-Object $expected $actual -CaseSensitive))) {
