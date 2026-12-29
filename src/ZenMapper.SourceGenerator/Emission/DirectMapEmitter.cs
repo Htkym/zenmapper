@@ -83,9 +83,8 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
             OpenDirectMethod("void", "MapInto", Code.Inline, $", {map.Target} destination", ", destination");
             code.Line(DestinationGuard);
             if (map.TryMap) Preflight(null);
-            var updates = PrepareUpdates();
             if (map.Before != null) code.Line(map.Before + ";");
-            foreach (var b in updates) Assign(b);
+            foreach (var b in PrepareUpdates()) Assign(b);
             if (map.After != null) code.Line(map.After + ";");
             code.Close();
         }

@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace ZenMapper.SourceGenerator;
 
@@ -189,8 +190,26 @@ public sealed class MigrationAnalyzer : DiagnosticAnalyzer
             model.AnalyzeDataFlow(lambda) is { Succeeded: true, CapturedInside.IsEmpty: true } &&
             lambda.Body.DescendantNodesAndSelf().OfType<ExpressionSyntax>()
                 .Where(n => n is SimpleNameSyntax or BaseObjectCreationExpressionSyntax or ElementAccessExpressionSyntax)
-                .Select(n => model.GetSymbolInfo(n, context.CancellationToken).Symbol)
-                .All(s => s == null || s.DeclaredAccessibility == Accessibility.NotApplicable || Accessible(context, s));
+                .All(CanUse);
+
+        bool CanUse(ExpressionSyntax expression)
+        {
+            var symbol = model.GetSymbolInfo(expression, context.CancellationToken).Symbol;
+            if (symbol == null || symbol.DeclaredAccessibility == Accessibility.NotApplicable) return true;
+            if (!Accessible(context, symbol)) return false;
+            if (symbol is not IPropertySymbol property) return true;
+            var access = expression.Parent is MemberAccessExpressionSyntax member && member.Name == expression ? member : expression;
+            var operation = model.GetOperation(access, context.CancellationToken);
+            while (operation?.Parent is ITupleOperation or IParenthesizedOperation) operation = operation.Parent;
+            if (operation?.Parent is IAssignmentOperation assignment && assignment.Target == operation)
+            {
+                if (property.SetMethod == null || !Accessible(context, property.SetMethod)) return false;
+                if (assignment is ISimpleAssignmentOperation or IDeconstructionAssignmentOperation) return true;
+            }
+            if (operation?.Parent is IIncrementOrDecrementOperation &&
+                (property.SetMethod == null || !Accessible(context, property.SetMethod))) return false;
+            return property.GetMethod != null && Accessible(context, property.GetMethod);
+        }
     }
 
     private static bool SupportedMember(SyntaxNodeAnalysisContext context, InvocationExpressionSyntax call,

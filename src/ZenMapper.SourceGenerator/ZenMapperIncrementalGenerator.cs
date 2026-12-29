@@ -122,7 +122,16 @@ internal sealed class MappingGraph
     {
         foreach (var scope in routes.GroupBy(r => r.Owner.Namespace))
         {
-            var names = new HashSet<string>(scope.Select(r => r.Name), StringComparer.Ordinal);
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            void Reserve(string name)
+            {
+                names.Add(name);
+                names.Add(name + "List");
+                names.Add(name + "Array");
+                if (name.EndsWith("List", StringComparison.Ordinal)) names.Add(name.Substring(0, name.Length - 4));
+                if (name.EndsWith("Array", StringComparison.Ordinal)) names.Add(name.Substring(0, name.Length - 5));
+            }
+            foreach (var route in scope) Reserve(route.Name);
             foreach (var group in scope.GroupBy(r => r.Map.TargetName).OrderBy(g => g.Key, StringComparer.Ordinal))
             {
                 var targets = group.GroupBy(r => r.Map.Target).ToArray();
@@ -132,6 +141,7 @@ internal sealed class MappingGraph
                 foreach (var target in targets.OrderBy(g => g.Key, StringComparer.Ordinal))
                 {
                     var name = Code.UniqueName(target.Key, names);
+                    Reserve(name);
                     foreach (var route in target) route.Name = name;
                 }
             }
@@ -182,6 +192,8 @@ internal sealed class MappingGraph
                 if (b.Explicit || !inherited.TryGetValue(b.Name, out var rule)) return b;
                 if (m.Projection && !parent.Map.Projection && rule.Kind is BindingKind.Custom or BindingKind.Enum)
                     issues.Add(new(7, m.Site, $"Enable projection on the base map to inherit '{b.Name}'."));
+                if (m.TryMap && rule.Enum?.Arms != null && rule.ErrorCode == null)
+                    issues.Add(new(2, m.Site, $"Enable TryMap on the base map to inherit '{b.Name}'."));
                 if (!m.TryMap && rule.ErrorCode != null)
                     issues.Add(new(2, m.Site, $"Enable TryMap on the derived map to inherit '{b.Name}'."));
                 return rule with { Bit = b.Bit, Argument = b.Argument, Writable = b.Writable, InitOnly = b.InitOnly, Required = b.Required };
@@ -213,7 +225,7 @@ internal sealed class MappingGraph
             {
                 Resolve(child, scope);
                 route.HasEnumSwitch |= child.HasEnumSwitch;
-                if (child.HasFailures)
+                if (child.HasFailures || m.TryMap && child.HasEnumSwitch)
                 {
                     route.HasFailures = true;
                     if (m.TryMap && (b.Kind != BindingKind.Nested || !child.Map.TryMap || b.PatchType != null ||

@@ -3,6 +3,54 @@ namespace ZenMapper.Generator.Tests;
 public sealed partial class Generation
 {
     [Theory]
+    [InlineData("Child", "ChildDto")]
+    [InlineData("Child[]", "ChildDto[]")]
+    public void TryMapRejectsUnvalidatedChildEnums(string sourceType, string targetType)
+    {
+        var input = Compile($$"""
+            public enum X { Ready = 1 }
+            public enum Y { Ready = 2 }
+            public record Child(X State);
+            public record ChildDto(Y State);
+            public record Parent({{sourceType}} Part);
+            public record ParentDto({{targetType}} Part);
+            public class P : Profile
+            {
+                public P()
+                {
+                    CreateMap<Child, ChildDto>();
+                    CreateMap<Parent, ParentDto>().EnableTryMap();
+                }
+            }
+            """);
+        Driver().RunGeneratorsAndUpdateCompilation(input, out _, out var diagnostics, TestContext.Current.CancellationToken);
+        Assert.Contains(diagnostics, d => d.Id == "ZMAP0002" && d.GetMessage().Contains("Part"));
+    }
+
+    [Fact]
+    public void TryMapChecksInheritedEnumRules()
+    {
+        var input = Compile("""
+            public enum X { Ready = 1 }
+            public enum Y { Ready = 2 }
+            public class A { public X Original { get; set; } }
+            public class B { public Y State { get; set; } }
+            public class Child : A { }
+            public class ChildDto : B { }
+            public class P : Profile
+            {
+                public P()
+                {
+                    CreateMap<A, B>().ForMember(d => d.State, o => o.MapFrom(s => s.Original));
+                    CreateMap<Child, ChildDto>().IncludeBase<A, B>().EnableTryMap();
+                }
+            }
+            """);
+        Driver().RunGeneratorsAndUpdateCompilation(input, out _, out var diagnostics, TestContext.Current.CancellationToken);
+        Assert.Contains(diagnostics, d => d.Id == "ZMAP0002" && d.GetMessage().Contains("State"));
+    }
+
+    [Theory]
     [InlineData("X", "Y")]
     [InlineData("X?", "Y?")]
     public void FlattenedEnumReverseNeedsAnExplicitInverse(string sourceType, string targetType)

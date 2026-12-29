@@ -23,6 +23,13 @@ public sealed class MutableState
     public int Id { get; set; }
     public RemoteState? Current { get; set; }
 }
+public class HookState
+{
+    public int Id { get; set; }
+    public State Current { get; set; }
+}
+public record Envelope(Entry Part);
+public record RemoteEnvelope(RemoteEntry Part);
 public record Batch(List<Entry> Pending, IEnumerable<Entry>? Entries, Entry[] Results);
 public record BatchView(IReadOnlyCollection<LocalEntry> Pending, ICollection<LocalEntry>? Entries, IEnumerable<LocalEntry> Results);
 
@@ -44,6 +51,8 @@ public sealed class OptionsProfile : Profile
             .EnableTryMap().ReverseMap();
         CreateMap<Entry, RequiredEntry>().ForMember(d => d.Current, o => o.NullSubstitute(RemoteState.Queued));
         CreateMap<EditState, MutableState>().EnablePatch();
+        CreateMap<HookState, MutableState>().BeforeMap((s, d) => s.Current = State.Ready);
+        CreateMap<Envelope, RemoteEnvelope>().EnableTryMap();
         CreateMap<UpdateState, MutableState>().ForMember(d => d.Current, o => o.PreCondition(s => s.Apply));
         CreateMap<Overrides, Overridden>();
         CreateMap<LocalEntry, ProjectedState>().EnableProjection();
@@ -110,6 +119,21 @@ public sealed class MappingOptions
         OptionsProfileMaps.MapIntoMutableState(clear, item);
         Assert.Equal(1, clear.Reads);
         Assert.Null(item.Current);
+    }
+
+    [Fact]
+    public void BeforeMapRunsBeforeReadingMutableEnumValues()
+    {
+        var target = new MutableState();
+        OptionsProfileMaps.MapIntoMutableState(new HookState { Current = State.Queued }, target);
+        Assert.Equal(RemoteState.Ready, target.Current);
+    }
+
+    [Fact]
+    public void NestedEnumErrorsKeepTheMemberPath()
+    {
+        var result = OptionsProfileMaps.TryMapToRemoteEnvelope(new(new((State)42)));
+        Assert.Equal("Part.Status", result.GetError(0).MemberPath);
     }
 
     [Fact]

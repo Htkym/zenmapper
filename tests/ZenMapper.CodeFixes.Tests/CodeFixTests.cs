@@ -363,22 +363,34 @@ public sealed class CodeFixTests
                 private static readonly int Missing = 42;
                 public Fallback() => CreateMap<Item, Dto>().ForMember(d => d.Id, o => o.NullSubstitute(Missing));
             }
+            public class RestrictedRead : Profile
+            {
+                public static int Mask { private get; set; }
+                public RestrictedRead() => CreateMap<Item, Dto>().AfterMap((s, d) => d.Id = Mask);
+            }
+            public class RestrictedWrite : Profile
+            {
+                public static int Counter { get; private set; }
+                public RestrictedWrite() => CreateMap<Item, Dto>().AfterMap((s, d) => Counter++);
+            }
             public class Shared : Profile
             {
+                public static int Mask { get; private set; }
                 public static void Start(Item s, Dto d) => d.Id = s.Id;
                 internal static void Finish(Item s, Dto d) => d.Id++;
-                public Shared() => CreateMap<Item, Dto>().BeforeMap((s, d) => Start(s, d)).AfterMap((s, d) => Finish(s, d));
+                public Shared() => CreateMap<Item, Dto>().BeforeMap((s, d) => Start(s, d))
+                    .AfterMap((s, d) => { Finish(s, d); d.Id += Mask; });
             }
             """);
         var diagnostics = await Analyze(document);
         var provider = new AutoMapperProfileMigrationCodeFixProvider();
         var manual = diagnostics.Where(d => d.Properties.ContainsKey("Manual")).ToArray();
-        Assert.Equal(5, manual.Length);
+        Assert.Equal(7, manual.Length);
         foreach (var diagnostic in manual)
             Assert.Empty(await Actions(document, provider, diagnostic));
         var migrated = await Apply(document, provider, diagnostics, all: true);
         Assert.Contains("Shared : global::ZenMapper.Profile", (await migrated.GetTextAsync(Token)).ToString());
-        Assert.Equal(5, (await Analyze(migrated, expectMaps: true)).Length);
+        Assert.Equal(7, (await Analyze(migrated, expectMaps: true)).Length);
     }
 
     [Fact]

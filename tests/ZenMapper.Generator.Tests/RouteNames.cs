@@ -23,6 +23,32 @@ public sealed partial class Generation
     }
 
     [Fact]
+    public void QualifiedNamesReserveCollectionOverloads()
+    {
+        var input = Compile("""
+            using System.Collections.Generic;
+            public record Value(int Id);
+            public record V1_OrderList(int Count);
+            public class Orders : Profile
+            {
+                public Orders()
+                {
+                    CreateMap<Value, V1.Order>();
+                    CreateMap<Value, V2.Order>();
+                    CreateMap<List<Value>, V1_OrderList>();
+                }
+            }
+            """).AddSyntaxTrees(CSharpSyntaxTree.ParseText("""
+                namespace V1 { public record Order(int Id); }
+                namespace V2 { public record Order(int Id); }
+                """, cancellationToken: TestContext.Current.CancellationToken));
+        Driver().RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics, TestContext.Current.CancellationToken);
+        Assert.Empty(diagnostics);
+        Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error));
+    }
+
+    [Fact]
     public void SameNamesKeepSeparateMemberTablesErrorsAndProjections()
     {
         var input = Compile("""
