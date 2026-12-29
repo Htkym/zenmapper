@@ -14,12 +14,13 @@ internal sealed partial class ProfileSyntaxParser
         var props = d.Target.Canonical();
         var bindings = new List<MemberBindingPlan>();
         var converted = d.Convert != null || d.Converter != null || d.TryConverter != null;
+        EnumConversion? enumMap = null;
         if (!converted && d.Source.TypeKind == TypeKind.Enum && d.Target.TypeKind == TypeKind.Enum)
         {
-            var conversion = MatchEnum(d.Source, d.Target);
-            if (conversion == null) issues.Add(new(3, site, $"Cannot match enum members of '{d.Source.Name}' to '{d.Target.Name}'. Use ConvertUsing."));
-            if (d.Projection && conversion?.Arms != null) issues.Add(new(7, site, "An enum switch cannot be projected."));
-            d.Convert = conversion?.Apply("source");
+            enumMap = MatchEnum(d.Source, d.Target);
+            if (enumMap == null) issues.Add(new(3, site, $"Cannot match enum members of '{d.Source.Name}' to '{d.Target.Name}'. Use ConvertUsing."));
+            if (d.Projection && enumMap?.Arms != null) issues.Add(new(7, site, "An enum switch cannot be projected."));
+            d.Convert = enumMap?.Apply("source");
             converted = true;
         }
         var abstractTarget = d.Target.IsAbstract && d.Construct == null;
@@ -103,7 +104,7 @@ internal sealed partial class ProfileSyntaxParser
         return new(site, new(d.Source.Full(), d.Target.Full()), d.Source.Name, d.Target.Name, d.Source.IsValueType,
             d.Source.Visible() && d.Target.Visible(), abstractTarget, update, d.Patch, d.Try, d.Projection, d.Clone, d.Strict,
             d.Construct, d.Convert, d.Converter, d.TryConverter, d.Before, d.After, d.Base, d.Includes.ToArray(),
-            props.Select(p => p.Name).ToArray(), bindings.ToArray(), strategy);
+            props.Select(p => p.Name).ToArray(), bindings.ToArray(), strategy, Enum: enumMap);
     }
 
     private MappingStrategy ChooseMappingStrategy(Definition d, List<MemberBindingPlan> bindings,
@@ -271,7 +272,7 @@ internal sealed partial class ProfileSyntaxParser
             {
                 Kind = BindingKind.Enum,
                 Enum = conversionPlan,
-                Projection = conversionPlan.Apply(b.Projection, maybeNull),
+                Registered = new(new(from.Full(), underlying.Full()), BindingKind.Nested),
                 ErrorCode = fallible ? "Map.Enum" + underlying.Name : null
             };
         }
@@ -301,14 +302,15 @@ internal sealed partial class ProfileSyntaxParser
             return b with { Kind = BindingKind.Dictionary, Nested = new(fs.TypeArguments[1].Full(), ft.TypeArguments[1].Full()) };
         if (CollectionElements(from, underlying) is { } items)
         {
+            var kind = underlying is IArrayTypeSymbol ? BindingKind.EnumerableToArray :
+                from.OriginalDefinition.Full() == "global::System.Collections.Generic.List<T>" ? BindingKind.List : BindingKind.Enumerable;
+            var pair = new Pair(items.Source.Full(), items.Target.Full());
             if (SymbolEqualityComparer.Default.Equals(items.Source, items.Target) && !d.Clone)
-                return conversion.IsImplicit ? b : b with { Kind = BindingKind.CopyCollection, Parse = underlying is IArrayTypeSymbol ? "ToArray" : "ToList" };
-            return b with
             {
-                Kind = underlying is IArrayTypeSymbol ? BindingKind.EnumerableToArray :
-                    from.OriginalDefinition.Full() == "global::System.Collections.Generic.List<T>" ? BindingKind.List : BindingKind.Enumerable,
-                Nested = new(items.Source.Full(), items.Target.Full())
-            };
+                b = b with { Registered = new(pair, kind) };
+                return conversion.IsImplicit ? b : b with { Kind = BindingKind.CopyCollection, Parse = underlying is IArrayTypeSymbol ? "ToArray" : "ToList" };
+            }
+            return b with { Kind = kind, Nested = pair };
         }
         return b with { Kind = BindingKind.Nested, Nested = new(from.Full(), underlying.Full()) };
     }
@@ -362,9 +364,11 @@ internal sealed partial class ProfileSyntaxParser
         return new(target.Full(), cast ? null : string.Concat(arms));
     }
 
-    private static string? ReverseExpression(TypeMapPlanModel forward, string name, ITypeSymbol underlying, ITypeSymbol source,
+    private string? ReverseExpression(TypeMapPlanModel forward, string name, ITypeSymbol underlying, ITypeSymbol source,
         out bool sensitive, out ITypeSymbol? direct)
     {
+        bool CanRead(string member, ITypeSymbol target) => source.Path(member)?.Last().MemberType() is { } type &&
+            model.Compilation.ClassifyConversion(type, target).IsImplicit;
         direct = null;
         var paths = forward.Bindings.AsImmutableArray().Where(b => b.Kind != BindingKind.Ignored && b.Condition == null && b.Precondition == null &&
             b.Fallback == null && b.PatchType == null).Select(b => (b.Name, Path: b.Expression.Replace("?.", ".").Split('.')))
@@ -377,11 +381,13 @@ internal sealed partial class ProfileSyntaxParser
             expr = "source." + paths[0].Name.Id();
         }
         else if (paths.Length > 0 && paths.All(x => x.Path.Length == 3 &&
-            underlying.Canonical().Any(p => p.Name.Id() == x.Path[2] && p.SetMethod?.DeclaredAccessibility == Accessibility.Public)))
+            underlying.Canonical().Any(p => p.Name.Id() == x.Path[2] && p.SetMethod?.DeclaredAccessibility == Accessibility.Public &&
+                CanRead(x.Name, p.Type))))
         {
             if (underlying is not INamedTypeSymbol type || paths.GroupBy(x => x.Path[2]).Any(g => g.Count() > 1)) return null;
             var ctor = type.InstanceConstructors.Where(c => c.DeclaredAccessibility == Accessibility.Public &&
-                c.Parameters.All(p => paths.Any(x => Same(x.Path[2], p.Name.Id())))).OrderByDescending(c => c.Parameters.Length).FirstOrDefault();
+                c.Parameters.All(p => paths.Any(x => Same(x.Path[2], p.Name.Id()) && CanRead(x.Name, p.Type))))
+                .OrderByDescending(c => c.Parameters.Length).FirstOrDefault();
             if (ctor == null) return null;
             var args = ctor.Parameters.Select(p => "source." + paths.First(x => Same(x.Path[2], p.Name.Id())).Name.Id());
             var fields = paths.Where(x => !ctor.Parameters.Any(p => Same(x.Path[2], p.Name.Id())))

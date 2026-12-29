@@ -32,7 +32,8 @@ internal sealed record TypeMapPlanModel(
     bool Public, bool Abstract, bool CanUpdate, bool Patch, bool TryMap, bool Projection, bool Deep, bool Strict,
     string? Construct, string? Convert, string? Converter, string? TryConverter,
     string? Before, string? After, Pair? Base, EquatableArray<Pair> Includes,
-    EquatableArray<string> Members, EquatableArray<MemberBindingPlan> Bindings, MappingStrategy Strategy, bool Synthetic = false)
+    EquatableArray<string> Members, EquatableArray<MemberBindingPlan> Bindings, MappingStrategy Strategy, bool Synthetic = false,
+    EnumConversion? Enum = null)
 {
     public string Source => Pair.Source;
     public string Target => Pair.Target;
@@ -46,6 +47,8 @@ internal enum BindingKind
 }
 
 internal sealed record ConditionalAccess(string Receiver, string Member);
+
+internal sealed record RegisteredBinding(Pair Pair, BindingKind Kind);
 
 internal sealed record EnumConversion(string Target, string? Arms)
 {
@@ -63,7 +66,7 @@ internal sealed record MemberBindingPlan(
     string Projection, string? Precondition = null, string? Condition = null, string? Fallback = null,
     string? PatchType = null, string? Service = null, Pair? Nested = null, bool SourceNullable = false,
     string? Parse = null, string? ErrorCode = null, bool Sensitive = false, ConditionalAccess? Access = null,
-    bool StablePatch = false, EnumConversion? Enum = null);
+    bool StablePatch = false, EnumConversion? Enum = null, RegisteredBinding? Registered = null);
 
 internal sealed record Candidate(ProfilePlan? Profile, CompositionPlanModel? Composition, EquatableArray<Issue> Issues);
 

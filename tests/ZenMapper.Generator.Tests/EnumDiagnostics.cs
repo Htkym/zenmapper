@@ -3,6 +3,24 @@ namespace ZenMapper.Generator.Tests;
 public sealed partial class Generation
 {
     [Theory]
+    [InlineData("X", "Y")]
+    [InlineData("X?", "Y?")]
+    public void FlattenedEnumReverseNeedsAnExplicitInverse(string sourceType, string targetType)
+    {
+        var input = Compile($$"""
+            public enum X { Ready = 1, Waiting = 2 }
+            public enum Y { Ready = 2, Waiting = 1 }
+            public struct Child { public {{sourceType}} State { get; set; } }
+            public record A(Child Child);
+            public record B({{targetType}} ChildState);
+            public class P : Profile { public P() => CreateMap<A, B>().ReverseMap(); }
+            """);
+        Driver().RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics, TestContext.Current.CancellationToken);
+        Assert.DoesNotContain(output.GetDiagnostics(TestContext.Current.CancellationToken), d => d.Id == "CS0266");
+        Assert.Contains(diagnostics, d => d.Id == "ZMAP0005");
+    }
+
+    [Theory]
     [InlineData("One, Two", "One, two", "", "ZMAP0003")]
     [InlineData("One = 1, Two = 1", "One = 1, Two = 2", "", "ZMAP0003")]
     [InlineData("One = 1, Two = 2", "One = 1, Two = 1", "", "ZMAP0003")]

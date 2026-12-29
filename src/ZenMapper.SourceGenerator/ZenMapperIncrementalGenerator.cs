@@ -39,6 +39,7 @@ internal sealed class Route(ProfilePlan owner, TypeMapPlanModel map)
     public readonly List<string> Services = [];
     public string? ProjectorAlias;
     public bool HasFailures;
+    public bool HasEnumSwitch = map.Enum?.Arms != null;
     public bool NestedFailure(MemberBindingPlan binding) => binding.Nested != null && Dependencies[binding.Nested].HasFailures;
     public string Prefix => Owner.FullName + "Maps.";
     public string Name { get; set; } = map.TargetName;
@@ -187,8 +188,17 @@ internal sealed class MappingGraph
             }).ToArray();
             route.Map = m = m with { Bindings = merged };
         }
+        if (m.Bindings.AsImmutableArray().Any(b => b.Registered != null))
+        {
+            var bindings = m.Bindings.AsImmutableArray().Select(b =>
+                b.Registered is { } option && scope.Any(r => r.Map.Pair == option.Pair && !r.Map.Synthetic && r.Map.Enum == null)
+                    ? b with { Kind = option.Kind, Nested = option.Pair, Enum = null, ErrorCode = null }
+                    : b).ToArray();
+            route.Map = m = m with { Bindings = bindings };
+        }
         foreach (var b in m.Bindings)
         {
+            if (b.Enum?.Arms != null) route.HasEnumSwitch = true;
             if (m.Projection && (b.Condition != null || b.Precondition != null || b.Service != null || b.ErrorCode != null ||
                 b.PatchType != null || b.Enum?.Arms != null || b.Kind == BindingKind.CopyCollection || b.Argument >= 0 && b.Required))
                 issues.Add(new(7, m.Site, $"'{b.Name}' cannot be projected with the same semantics."));
@@ -202,6 +212,7 @@ internal sealed class MappingGraph
             if (b.Nested != null && Find(b.Nested) is { } child)
             {
                 Resolve(child, scope);
+                route.HasEnumSwitch |= child.HasEnumSwitch;
                 if (child.HasFailures)
                 {
                     route.HasFailures = true;
@@ -222,6 +233,7 @@ internal sealed class MappingGraph
             if (Find(key) is not { } child) continue;
             Resolve(child, scope);
             route.HasFailures |= child.HasFailures;
+            route.HasEnumSwitch |= child.HasEnumSwitch;
         }
         if (m.Converter != null) AddService(m.Converter);
         if (m.TryConverter != null)

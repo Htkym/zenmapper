@@ -83,8 +83,9 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
             OpenDirectMethod("void", "MapInto", Code.Inline, $", {map.Target} destination", ", destination");
             code.Line(DestinationGuard);
             if (map.TryMap) Preflight(null);
+            var updates = PrepareUpdates();
             if (map.Before != null) code.Line(map.Before + ";");
-            foreach (var b in members) Assign(b);
+            foreach (var b in updates) Assign(b);
             if (map.After != null) code.Line(map.After + ";");
             code.Close();
         }
@@ -157,6 +158,39 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
         code.Line(fallible ? "return new(destination);" : "return destination;");
     }
 
+    private MemberBindingPlan[] PrepareUpdates()
+    {
+        if (!route.HasEnumSwitch) return members;
+        return members.Select(b =>
+        {
+            if (b.ErrorCode != null || map.TryMap && route.NestedFailure(b) ||
+                b.Enum?.Arms == null && (b.Nested == null || !route.Dependencies[b.Nested].HasEnumSwitch)) return b;
+            string? field = null;
+            string? enabled = null;
+            if (b.PatchType != null)
+            {
+                field = $"field{b.Bit}";
+                var input = b.Precondition == null ? b.Expression : $"({b.Precondition}) ? ({b.Expression}) : default";
+                code.Line($"var {field} = {input};");
+                enabled = $"enabled{b.Bit}";
+                code.Line($"bool {enabled} = {field}.IsSpecified;");
+            }
+            else if (b.Precondition != null)
+            {
+                enabled = $"enabled{b.Bit}";
+                code.Line($"bool {enabled} = {b.Precondition};");
+            }
+            var candidate = Value(b, field);
+            if (enabled != null) candidate = $"{enabled} ? {candidate} : default!";
+            code.Line($"{Type(b)} converted{b.Bit} = {candidate};");
+            return b with
+            {
+                Kind = BindingKind.Direct, Expression = $"converted{b.Bit}", Precondition = enabled,
+                PatchType = null, Enum = null, Nested = null, Fallback = null, SourceNullable = false
+            };
+        }).ToArray();
+    }
+
     private void Assign(MemberBindingPlan b, bool patch = false, bool guarded = false)
     {
         if (!patch && !map.TryMap && b is
@@ -211,12 +245,15 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
         if (b.PatchType != null)
         {
             var patch = field ?? $"({expr})";
-            if (b.ValueType && (b.Nullable || b.Fallback != null || b.Enum != null))
+            if (b.ValueType && (b.Nullable || b.Fallback != null || b.Enum != null || b.Nested != null))
             {
                 var value = field ?? $"patch{b.Bit}";
                 var test = field == null ? $"({patch} is var {value} && {value}.HasNonNullValue)" : $"{value}.HasNonNullValue";
-                var present = value + ".GetValueOrDefault()" + (b.Enum != null && b.SourceNullable ? ".GetValueOrDefault()" : "");
-                return $"({test} ? {b.Enum?.Apply(present) ?? present} : {b.Fallback ?? $"default({b.Type})"})";
+                var nullableValue = b.SourceNullable && (b.Enum != null || b.Nested != null && route.Dependencies[b.Nested].Map.ValueSource);
+                var present = value + ".GetValueOrDefault()" + (nullableValue ? ".GetValueOrDefault()" : "");
+                if (b.Nested != null || b.Enum != null)
+                    present = Value(b with { Expression = present, PatchType = null, SourceNullable = false });
+                return $"({test} ? {present} : {b.Fallback ?? $"default({b.Type})"})";
             }
             expr = patch + ".GetValueOrDefault()";
         }
@@ -239,7 +276,8 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
                 BindingKind.EnumerableToArray => $"{source}.Select(item => {method}(item{arguments})).ToArray()",
                 _ => $"{method}({source}{arguments})"
             };
-            expr = b.SourceNullable ? $"(({expr}) is {{ }} {source} ? {mapped} : default)" : mapped;
+            var empty = b.ValueType ? $"default({b.Underlying}?)" : "default";
+            expr = b.SourceNullable ? $"(({expr}) is {{ }} {source} ? {mapped} : {empty})" : mapped;
         }
         if (b.Fallback != null && (b.SourceNullable || !b.ValueType)) expr = $"(({expr}) ?? {b.Fallback})";
         else if (!b.Nullable && b.SourceNullable && b.ValueType) expr = $"(({expr}) ?? default)";

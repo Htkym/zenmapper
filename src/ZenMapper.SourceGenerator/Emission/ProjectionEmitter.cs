@@ -34,10 +34,14 @@ internal sealed partial class DirectMapEmitter
         string Read(MemberBindingPlan b)
         {
             var expr = Replace(b.Projection);
+            if (b.Enum != null) expr = b.Enum.Apply(expr, b.SourceNullable);
             if (b.Nested is { } key)
             {
-                var mapped = Projection(r.Dependencies[key], $"({expr})!");
-                expr = b.SourceNullable ? $"(({expr}) != null ? {mapped} : default)" : mapped;
+                var child = r.Dependencies[key];
+                var input = b.SourceNullable && child.Map.ValueSource ? $"({expr}).Value" : $"({expr})!";
+                var mapped = Projection(child, input);
+                var empty = b.ValueType ? $"default({b.Underlying}?)" : "default";
+                expr = b.SourceNullable ? $"(({expr}) != null ? {mapped} : {empty})" : mapped;
             }
             if (b.Fallback != null && (b.SourceNullable || !b.ValueType)) expr = $"(({expr}) ?? {b.Fallback})";
             else if (!b.Nullable && b.SourceNullable) expr = b.ValueType ? $"(({expr}) ?? default)" : $"({expr})!";

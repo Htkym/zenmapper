@@ -3,14 +3,24 @@ namespace ZenMapper.Tests;
 public enum State : byte { Queued = 1, Ready = 2, Ok = Ready }
 public enum LocalState : byte { Ready = 2, Ok = Ready, Queued = 1 }
 public enum RemoteState { Queued = 2, Ready = 1, Ok = Ready }
+public enum CustomState : byte { Queued = 1, Ready = 2, Ok = Ready }
 
 public record Entry(State? Current);
 public record LocalEntry(LocalState? Status);
 public record RemoteEntry(RemoteState? Status);
 public record RequiredEntry(RemoteState Current);
-public record EditState(PatchValue<State> Current);
+public record EditState(PatchValue<State> Current, PatchValue<int> Id = default);
+public sealed record UpdateState(int Id, State? Input, bool Apply)
+{
+    public int Reads { get; private set; }
+    public State? Current { get { Reads++; return Input; } }
+}
+public record Overrides(LocalState? Current, List<Item> Items, List<Item> More, List<int> Ids);
+public record Overridden(CustomState? Current, IReadOnlyList<Item> Items, ICollection<Item> More, IEnumerable<int> Ids);
+public record ProjectedState(CustomState? Status);
 public sealed class MutableState
 {
+    public int Id { get; set; }
     public RemoteState? Current { get; set; }
 }
 public record Batch(List<Entry> Pending, IEnumerable<Entry>? Entries, Entry[] Results);
@@ -34,6 +44,13 @@ public sealed class OptionsProfile : Profile
             .EnableTryMap().ReverseMap();
         CreateMap<Entry, RequiredEntry>().ForMember(d => d.Current, o => o.NullSubstitute(RemoteState.Queued));
         CreateMap<EditState, MutableState>().EnablePatch();
+        CreateMap<UpdateState, MutableState>().ForMember(d => d.Current, o => o.PreCondition(s => s.Apply));
+        CreateMap<Overrides, Overridden>();
+        CreateMap<LocalEntry, ProjectedState>().EnableProjection();
+        CreateMap<LocalState, CustomState>()
+            .ConvertUsing(s => s == LocalState.Ready ? CustomState.Queued : CustomState.Ready)
+            .EnableProjection();
+        CreateMap<Item, Item>().ConvertUsing(s => new Item(s.Key + "*"));
         CreateMap<Batch, BatchView>().ForCtorParam("Pending", o => o.MapFrom(s => s.Pending)).ReverseMap();
         CreateMap<Item, ItemView>().ReverseMap().ConstructUsing(s => new Item(s.Key + "!"));
         CreateMap<State, RemoteState>();
@@ -42,6 +59,59 @@ public sealed class OptionsProfile : Profile
 
 public sealed class MappingOptions
 {
+    [Fact]
+    public void RegisteredEnumConverterOverridesTheMatchingNumericLayout()
+    {
+        var output = OptionsProfileMaps.MapToOverridden(new(LocalState.Ready, [], [], []));
+        Assert.Equal(CustomState.Queued, output.Current);
+        Assert.Null(OptionsProfileMaps.MapToOverridden(new(null, [], [], [])).Current);
+        var project = OptionsProfileMaps.LocalEntryToProjectedStateProjection.Compile();
+        Assert.Equal(CustomState.Ready, project(new(LocalState.Queued)).Status);
+        Assert.Null(project(new(null)).Status);
+    }
+
+    [Fact]
+    public void CollectionInterfacesHonorRegisteredElementMapsAndShareUnmappedValues()
+    {
+        var input = new Overrides(null, [new Item("A")], [new Item("B")], [3]);
+        var output = OptionsProfileMaps.MapToOverridden(input);
+        Assert.Equal("A*", Assert.Single(output.Items).Key);
+        Assert.Equal("B*", Assert.Single(output.More).Key);
+        Assert.Same(input.Ids, output.Ids);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void InvalidEnumDoesNotLeaveAnEarlierWrite(bool patch)
+    {
+        var item = new MutableState { Id = 1, Current = RemoteState.Ready };
+        var edit = new EditState((State)42, 2);
+        if (patch) Assert.Throws<ArgumentOutOfRangeException>(() => OptionsProfileMaps.PatchMutableState(edit, item));
+        else Assert.Throws<ArgumentOutOfRangeException>(() => AppZenMapper.Default.MapInto(edit, item));
+        Assert.Equal(1, item.Id);
+        Assert.Equal(RemoteState.Ready, item.Current);
+    }
+
+    [Fact]
+    public void UpdatePreflightsOnlyEnabledEnumsAndAcceptsNull()
+    {
+        var item = new MutableState { Id = 1, Current = RemoteState.Ready };
+        var invalid = new UpdateState(2, (State)42, true);
+        Assert.Throws<ArgumentOutOfRangeException>(() => OptionsProfileMaps.MapIntoMutableState(invalid, item));
+        Assert.Equal(1, item.Id);
+        Assert.Equal(1, invalid.Reads);
+        var skipped = new UpdateState(2, (State)42, false);
+        OptionsProfileMaps.MapIntoMutableState(skipped, item);
+        Assert.Equal(0, skipped.Reads);
+        Assert.Equal(2, item.Id);
+        Assert.Equal(RemoteState.Ready, item.Current);
+        var clear = new UpdateState(2, null, true);
+        OptionsProfileMaps.MapIntoMutableState(clear, item);
+        Assert.Equal(1, clear.Reads);
+        Assert.Null(item.Current);
+    }
+
     [Fact]
     public void ReversibleCastsProjectRenamedNullableEnums()
     {
@@ -97,7 +167,7 @@ public sealed class MappingOptions
     [Fact]
     public void ReverseFactoryRunsBeforeMutableAssignments()
     {
-        var item = OptionsProfileMaps.MapToItem(new("A", 3));
+        var item = OptionsProfileMaps.MapToItem(new ItemView("A", 3));
         Assert.Equal("A!", item.Key);
         Assert.Equal(3, item.Count);
     }

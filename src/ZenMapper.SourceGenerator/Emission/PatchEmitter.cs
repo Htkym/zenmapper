@@ -45,6 +45,7 @@ internal sealed partial class DirectMapEmitter
             $", {map.Target} destination{guard}", guarded ? ", destination, ref guard" : ", destination", generics, constraint);
         code.Line(DestinationGuard);
         if (map.TryMap) Preflight(fallible ? result : null);
+        var updates = PrepareUpdates();
         var high = members.Any(b => b.Bit >= 64 && b.Bit < 128);
         var overflow = members.Any(b => b.Bit >= 128);
         code.Line("ulong low = 0;");
@@ -60,7 +61,7 @@ internal sealed partial class DirectMapEmitter
             code.Line("bool accepted = false;");
             code.Open("try");
         }
-        foreach (var b in members) Assign(b, patch: true, guarded);
+        foreach (var b in updates) Assign(b, patch: true, guarded);
         var arguments = "low, " + (high ? "high" : "0UL") + (overflow ? ", overflow" : "");
         code.Line($"var mask = new global::ZenMapper.PatchMask<{map.Target}>({arguments});");
         if (guarded)
