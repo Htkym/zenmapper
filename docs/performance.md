@@ -1,6 +1,6 @@
 # Choosing a ZenMapper API for speed and allocation
 
-See the [object mapper comparison for .NET 10 and .NET 11](../README.md#object-mapper-benchmarks-on-net-10-and-net-11) for mean times and bytes allocated per operation.
+Compare mean time and managed bytes per operation on [.NET 10](../README.md#net-10) or [.NET 11](../README.md#net-11).
 
 | Workload | Use | What allocates |
 | --- | --- | --- |
@@ -27,9 +27,10 @@ This reuses the array. Each reference-type `OrderDto` is still new. To reuse exi
 
 ## Read the comparison tables
 
-- Direct calls use each library's typed API. The scoped table times mapping after resolving `IMapper`. The first-call tables include initialization inside the measured call. The DI first-call table also includes container setup and disposal.
+- Direct calls use each library's typed API. Scoped calls measure mapping after the application resolves `IMapper`. The first-call tables include initialization inside the measured call. DI first-call results also include container setup and disposal.
 - List and array times cover all elements. Compare a new array with other new arrays, and a caller-owned span with other caller-owned buffers. A dash means there was no equivalent measurement with matching output.
 - The benchmark uses `ConstructUsing` to select a parameterless constructor when a mutable DTO has more than one constructor. If your constructor validates input, keep that validation in the mapping path.
+- The M08 and M09 rows marked `+ validation` used ZenValidation 0.1.0. The [integration guide](integrations.md#validate-an-invoice) uses ZenValidation 0.2.0.
 - Timings depend on the CPU, runtime and input data. A difference within 5% of the faster mean with overlapping interquartile ranges counts as a tie. Results marked † are too close to the empty-call baseline to rank. The handwritten column is a reference.
 - ZMapper 1.3.1 includes a runtime assembly marked `DisableOptimizations`. Its generated methods compile in the Release application. Compare direct and interface calls separately.
 
@@ -41,15 +42,22 @@ With the default constructor selection, creating the first order DTO took 247.31
 
 The new-order and first-call rows come from a separate run of ZenMapper 0.1.0. Each row compares ZenMapper with the fastest alternative for the same input and runtime. Each timing shows **median [25th–75th percentile] · standard deviation**. The result uses the [mean times in the README](../README.md#object-mapper-benchmarks-on-net-10-and-net-11) and the tie rule above. First calls use microseconds. The other rows use nanoseconds.
 
-| Operation | .NET | ZenMapper | Other library | Other timing | Result |
-| --- | --- | ---: | --- | ---: | --- |
-| New order (ns) | 10.0.16 | 7.54 [7.25–7.65] · 0.22 | Mapster CodeGen | 7.35 [7.22–7.44] · 0.14 | Tie |
-| New order (ns) | 11.0.0 | 7.52 [7.43–7.63] · 0.13 | ZMapper | 7.30 [7.11–7.45] · 0.20 | Tie |
-| Nested (ns) | 10.0.16 | 8.47 [8.10–8.69] · 0.43 | Mapster CodeGen | 8.95 [8.83–9.10] · 0.30 | ZenMapper |
-| Nested (ns) | 11.0.0 | 8.66 [8.41–8.99] · 0.40 | ZMapper | 9.14 [8.77–9.43] · 0.45 | Tie |
-| Update (ns) | 10.0.16 | 2.53 [2.42–2.92] · 0.32 | Mapster CodeGen | 2.51 [2.26–2.89] · 0.32 | Tie |
-| Update (ns) | 11.0.0 | 2.43 [2.25–2.81] · 0.30 | Mapo | 2.35 [2.23–2.75] · 0.26 | Tie |
-| First call (µs) | 10.0.16 | 220.90 [216.90–225.95] · 9.67 | ZMapper | 341.20 [330.25–355.27] · 29.28 | ZenMapper |
-| First call (µs) | 11.0.0 | 210.35 [203.57–213.62] · 7.63 | ZMapper | 336.15 [317.57–341.80] · 14.21 | ZenMapper |
+### .NET 10
+
+| Operation (.NET 10.0.16) | ZenMapper | Other library | Other timing | Result |
+| --- | ---: | --- | ---: | --- |
+| New order (ns) | 7.54 [7.25–7.65] · 0.22 | Mapster CodeGen | 7.35 [7.22–7.44] · 0.14 | Tie |
+| Nested (ns) | 8.47 [8.10–8.69] · 0.43 | Mapster CodeGen | 8.95 [8.83–9.10] · 0.30 | ZenMapper |
+| Update (ns) | 2.53 [2.42–2.92] · 0.32 | Mapster CodeGen | 2.51 [2.26–2.89] · 0.32 | Tie |
+| First call (µs) | 220.90 [216.90–225.95] · 9.67 | ZMapper | 341.20 [330.25–355.27] · 29.28 | ZenMapper |
+
+### .NET 11
+
+| Operation (.NET 11.0.0) | ZenMapper | Other library | Other timing | Result |
+| --- | ---: | --- | ---: | --- |
+| New order (ns) | 7.52 [7.43–7.63] · 0.13 | ZMapper | 7.30 [7.11–7.45] · 0.20 | Tie |
+| Nested (ns) | 8.66 [8.41–8.99] · 0.40 | ZMapper | 9.14 [8.77–9.43] · 0.45 | Tie |
+| Update (ns) | 2.43 [2.25–2.81] · 0.30 | Mapo | 2.35 [2.23–2.75] · 0.26 | Tie |
+| First call (µs) | 210.35 [203.57–213.62] · 7.63 | ZMapper | 336.15 [317.57–341.80] · 14.21 | ZenMapper |
 
 [Mapping rules](mapping.md) · [Validation and async streams](integrations.md)
