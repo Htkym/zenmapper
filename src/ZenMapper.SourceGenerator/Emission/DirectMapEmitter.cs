@@ -184,8 +184,14 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
             code.Line($"{Type(b)} converted{b.Bit} = {candidate};");
             return b with
             {
-                Kind = BindingKind.Direct, Expression = $"converted{b.Bit}", Precondition = enabled,
-                PatchType = null, Enum = null, Nested = null, Fallback = null, SourceNullable = false
+                Kind = BindingKind.Direct,
+                Expression = $"converted{b.Bit}",
+                Precondition = enabled,
+                PatchType = null,
+                Enum = null,
+                Nested = null,
+                Fallback = null,
+                SourceNullable = false
             };
         }).ToArray();
     }

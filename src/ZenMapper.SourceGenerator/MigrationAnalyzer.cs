@@ -267,7 +267,7 @@ public sealed class MigrationAnalyzer : DiagnosticAnalyzer
                         return false;
                     break;
                 case "PreCondition" or "Condition" when property is
-                    { IsRequired: false, SetMethod: { IsInitOnly: false, DeclaredAccessibility: Accessibility.Public } } &&
+                { IsRequired: false, SetMethod: { IsInitOnly: false, DeclaredAccessibility: Accessibility.Public } } &&
                     SupportedLambda(context, value, method):
                     break;
                 case "NullSubstitute" when property != null && model.ClassifyConversion(value, property.Type).IsImplicit &&
