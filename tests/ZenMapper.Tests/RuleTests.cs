@@ -1,6 +1,7 @@
 namespace ZenMapper.Tests;
 
 public sealed record Description(string? Text);
+public sealed record TextView<T>(string? Text);
 public sealed record External(string Code, Description Info);
 public sealed class ExternalView
 {
@@ -120,6 +121,8 @@ public sealed class RuleProfile : Profile
 {
     public RuleProfile()
     {
+        CreateMap<Description, TextView<int>>().EnableProjection();
+        CreateMap<Description, TextView<string>>().EnableProjection();
         CreateMap<Description, Renamed>().ForCtorParam("title", o => o.MapFrom(s => s.Text ?? "Empty"));
         CreateMap<External, ExternalView>()
             .ForMember(d => d.Alias, o => o.MapFrom(s => s.Code))
@@ -157,6 +160,9 @@ public class RuleTests
         var plan = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "ZenMapperPlan.md"));
         var sections = plan.ReplaceLineEndings("\n").Split("\n## ").Skip(1).ToArray();
         Assert.True(sections.Length > 1);
+        var aliases = sections.Where(s => s.Contains("RuleProfileMaps.MapTo", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(2, aliases.Length);
+        Assert.All(aliases, s => Assert.Contains("Projection", s.Split('\n')[0]));
         Assert.All(sections, section =>
         {
             Assert.StartsWith("| Target Member | Bit |", section.Split('\n')[1]);
