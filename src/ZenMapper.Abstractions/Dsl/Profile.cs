@@ -128,6 +128,13 @@ public readonly struct ReverseMapExpression<TDestination, TSource>
         string ctorParamName,
         Action<CtorParamOptions<TDestination, TParam>> paramOptions) => default;
 
+    /// <summary>Selects a factory before assigning mutable properties on the reverse path.</summary>
+    public ReverseMapExpression<TDestination, TSource> ConstructUsing(
+        Func<TDestination, TSource> constructor) => default;
+
+    /// <summary>Generates a cached projection for the reverse path.</summary>
+    public ReverseMapExpression<TDestination, TSource> EnableProjection() => default;
+
     /// <summary>Requires explicit bindings on the reverse path.</summary>
     public ReverseMapExpression<TDestination, TSource> StrictExplicitMembers() => default;
 }

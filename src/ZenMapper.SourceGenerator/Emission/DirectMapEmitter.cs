@@ -193,20 +193,24 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
         if (map.TryMap && route.NestedFailure(b)) return "nestedValue" + b.Bit;
         if (b.Kind == BindingKind.Numeric && b.SourceNullable)
             return $"(numeric{b.Bit}.HasValue ? parsed{b.Bit} : {b.Fallback ?? $"default({b.Type})"})";
-        if (b.ErrorCode != null) return "parsed" + b.Bit + (b.ValueType ? "" : "!");
+        if (b.ErrorCode != null && b.Enum == null) return "parsed" + b.Bit + (b.ValueType ? "" : "!");
         var expr = b.Expression;
         if (b.Service != null) expr = route.Service(b.Service) + ".Resolve(in source, destination)";
         if (b.PatchType != null)
         {
             var patch = field ?? $"({expr})";
-            if (b.ValueType && (b.Nullable || b.Fallback != null))
+            if (b.ValueType && (b.Nullable || b.Fallback != null || b.Enum != null))
             {
                 var value = field ?? $"patch{b.Bit}";
                 var test = field == null ? $"({patch} is var {value} && {value}.HasNonNullValue)" : $"{value}.HasNonNullValue";
-                return $"({test} ? {value}.GetValueOrDefault() : {b.Fallback ?? $"default({b.Type})"})";
+                var present = value + ".GetValueOrDefault()" + (b.Enum != null && b.SourceNullable ? ".GetValueOrDefault()" : "");
+                return $"({test} ? {b.Enum?.Apply(present) ?? present} : {b.Fallback ?? $"default({b.Type})"})";
             }
             expr = patch + ".GetValueOrDefault()";
         }
+        if (b.Enum != null)
+            expr = b.ErrorCode == null ? b.Enum.Apply(expr, b.SourceNullable) :
+                b.SourceNullable ? $"parsed{b.Bit}" : $"parsed{b.Bit}.GetValueOrDefault()";
         if (b.Kind == BindingKind.CopyCollection) expr = $"({expr}){(b.SourceNullable ? "?" : "")}.{b.Parse}()";
         if (b.Nested is { } key)
         {
@@ -220,6 +224,7 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
                 BindingKind.Array => $"{method}Array({source}{arguments})",
                 BindingKind.Dictionary => $"{source}.ToDictionary(static pair => pair.Key, pair => {method}(pair.Value{arguments}))",
                 BindingKind.Enumerable => $"{source}.Select(item => {method}(item{arguments})).ToList()",
+                BindingKind.EnumerableToArray => $"{source}.Select(item => {method}(item{arguments})).ToArray()",
                 _ => $"{method}({source}{arguments})"
             };
             expr = b.SourceNullable ? $"(({expr}) is {{ }} {source} ? {mapped} : default)" : mapped;

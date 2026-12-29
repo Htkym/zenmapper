@@ -6,7 +6,7 @@ using ZenMapper.SourceGenerator;
 
 namespace ZenMapper.Generator.Tests;
 
-public sealed class Generation
+public sealed partial class Generation
 {
     private static readonly MetadataReference[] References = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
         .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path)).ToArray();

@@ -144,7 +144,7 @@ internal sealed class MappingGraph
             var merged = m.Bindings.AsImmutableArray().Select(b =>
             {
                 if (b.Explicit || !inherited.TryGetValue(b.Name, out var rule)) return b;
-                if (m.Projection && !parent.Map.Projection && rule.Kind == BindingKind.Custom)
+                if (m.Projection && !parent.Map.Projection && rule.Kind is BindingKind.Custom or BindingKind.Enum)
                     issues.Add(new(7, m.Site, $"Enable projection on the base map to inherit '{b.Name}'."));
                 if (!m.TryMap && rule.ErrorCode != null)
                     issues.Add(new(2, m.Site, $"Enable TryMap on the derived map to inherit '{b.Name}'."));
@@ -155,7 +155,7 @@ internal sealed class MappingGraph
         foreach (var b in m.Bindings)
         {
             if (m.Projection && (b.Condition != null || b.Precondition != null || b.Service != null || b.ErrorCode != null ||
-                b.PatchType != null || b.Kind == BindingKind.CopyCollection || b.Argument >= 0 && b.Required))
+                b.PatchType != null || b.Enum?.Arms != null || b.Kind == BindingKind.CopyCollection || b.Argument >= 0 && b.Required))
                 issues.Add(new(7, m.Site, $"'{b.Name}' cannot be projected with the same semantics."));
             if (b.Kind == BindingKind.Missing)
             {

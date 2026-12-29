@@ -64,7 +64,7 @@ internal sealed partial class DirectMapEmitter
             foreach (var b in errors)
             {
                 if (b.Kind == BindingKind.Numeric && b.SourceNullable) code.Line($"{b.Parse}? numeric{b.Bit};");
-                code.Line(route.NestedFailure(b) ? $"{Type(b)} nestedValue{b.Bit} = default!;" : $"{b.Underlying} parsed{b.Bit};");
+                code.Line(route.NestedFailure(b) ? $"{Type(b)} nestedValue{b.Bit} = default!;" : $"{b.Underlying}{(b.Enum != null ? "?" : "")} parsed{b.Bit};");
             }
             code.Open("try");
         }
@@ -89,6 +89,17 @@ internal sealed partial class DirectMapEmitter
                 offset += Descriptors(child).Count();
                 continue;
             }
+            var failure = wide ? $"errors.Add({TokenBlock}.Start + {offset})" : $"failed |= {1 << offset}";
+            offset++;
+            if (b.Enum is { Arms: { } arms })
+            {
+                var declaration = wide ? "" : b.Underlying + "? ";
+                var present = b.SourceNullable ? $"input{b.Bit}.HasValue && " : "";
+                code.Line($"var input{b.Bit} = {b.Expression};");
+                code.Line($"{declaration}parsed{b.Bit} = input{b.Bit} switch {{ {arms}_ => null }};");
+                code.Line($"if ({present}!parsed{b.Bit}.HasValue) {failure};");
+                continue;
+            }
             var method = b.Kind == BindingKind.Parse ? b.Parse :
                 $"global::ZenMapper.Internal.MapConversion.TryNumber<{b.Parse}, {b.Underlying}>";
             var argument = b.Expression;
@@ -99,8 +110,6 @@ internal sealed partial class DirectMapEmitter
                 argument = $"numeric{b.Bit}.GetValueOrDefault()";
             }
             var variable = (wide ? "" : "var ") + "parsed" + b.Bit;
-            var failure = wide ? $"errors.Add({TokenBlock}.Start + {offset})" : $"failed |= {1 << offset}";
-            offset++;
             code.Line($"if (!{method}({argument}, out {variable})) {failure};");
         }
         var invalid = wide ? "errors.HasErrors" : "failed != 0";

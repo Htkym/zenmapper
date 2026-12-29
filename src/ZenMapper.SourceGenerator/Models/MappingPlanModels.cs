@@ -41,10 +41,20 @@ internal enum MappingStrategy { Standard, MemberInitializer, Positional, Bitwise
 
 internal enum BindingKind
 {
-    Direct, Flattened, Custom, Ignored, Resolver, Nested, Array, List, Enumerable, Dictionary, CopyCollection, Parse, Numeric, Missing
+    Direct, Flattened, Custom, Ignored, Resolver, Nested, Array, List, Enumerable, EnumerableToArray, Dictionary, CopyCollection, Parse, Numeric, Enum, Missing
 }
 
 internal sealed record ConditionalAccess(string Receiver, string Member);
+
+internal sealed record EnumConversion(string Target, string? Arms)
+{
+    public string Apply(string expression, bool nullable = false)
+    {
+        if (Arms == null) return $"({Target}{(nullable ? "?" : "")})({expression})";
+        var empty = nullable ? $"null => ({Target}?)null, " : "";
+        return $"(({expression}) switch {{ {Arms}{empty}_ => throw new global::System.ArgumentOutOfRangeException(nameof(source)) }})";
+    }
+}
 
 internal sealed record MemberBindingPlan(
     int Bit, string Name, string Type, string Underlying, bool Nullable, bool ValueType, bool Writable,
@@ -52,7 +62,7 @@ internal sealed record MemberBindingPlan(
     string Projection, string? Precondition = null, string? Condition = null, string? Fallback = null,
     string? PatchType = null, string? Service = null, Pair? Nested = null, bool SourceNullable = false,
     string? Parse = null, string? ErrorCode = null, bool Sensitive = false, ConditionalAccess? Access = null,
-    bool StablePatch = false);
+    bool StablePatch = false, EnumConversion? Enum = null);
 
 internal sealed record Candidate(ProfilePlan? Profile, CompositionPlanModel? Composition, EquatableArray<Issue> Issues);
 
