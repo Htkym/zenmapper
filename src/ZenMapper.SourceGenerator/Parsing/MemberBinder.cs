@@ -209,7 +209,16 @@ internal sealed partial class ProfileSyntaxParser
                 var lift = source.IsValueType && !source.Optional() ? "?" : "";
                 projected = $"({string.Join(" && ", checks)} ? {projected} : default({source.Full()}{lift}))";
             }
-            b = b with { Expression = memory, Projection = projected, Kind = path.Length > 1 ? BindingKind.Flattened : BindingKind.Direct };
+            b = b with
+            {
+                Expression = memory, Projection = projected, Kind = path.Length > 1 ? BindingKind.Flattened : BindingKind.Direct,
+                StablePatch = source.IsPatch() && path.Length == 1 && path[0] is IPropertySymbol
+                {
+                    IsVirtual: false, IsOverride: false, IsAbstract: false, IsExtern: false, IsPartialDefinition: false,
+                    SetMethod: null or { IsInitOnly: true }, GetMethod.DeclaringSyntaxReferences.Length: 1
+                } property && property.GetMethod.DeclaringSyntaxReferences[0].GetSyntax() is AccessorDeclarationSyntax
+                    { Body: null, ExpressionBody: null }
+            };
         }
         if (source.IsPatch())
         {

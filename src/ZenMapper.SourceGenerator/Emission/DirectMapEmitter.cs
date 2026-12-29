@@ -163,12 +163,14 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
             return;
         }
         if (b.Precondition != null) code.Open($"if ({b.Precondition})");
+        string? field = null;
         if (b.PatchType != null)
         {
-            code.Line($"var field{b.Bit} = {b.Expression};");
-            code.Open($"if (field{b.Bit}.IsSpecified)");
+            field = b.StablePatch ? b.Expression : $"field{b.Bit}";
+            if (!b.StablePatch) code.Line($"var {field} = {b.Expression};");
+            code.Open($"if ({field}.IsSpecified)");
         }
-        var value = Value(b, b.PatchType == null ? null : $"field{b.Bit}");
+        var value = Value(b, field);
         if (b.Condition != null || patch)
         {
             if (b.PatchType == null) code.Open("");

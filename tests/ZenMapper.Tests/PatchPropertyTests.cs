@@ -15,6 +15,18 @@ public sealed class Cart : Entity
 }
 
 public sealed record PatchRequest(PatchValue<int> Quantity, PatchValue<string> Coupon);
+public class PatchFields
+{
+    public virtual PatchValue<int> Quantity { get; init; }
+    public PatchValue<string> Coupon { get; init; }
+}
+
+public sealed class ComputedPatch : PatchFields
+{
+    public int Reads { get; private set; }
+    public override PatchValue<int> Quantity => ++Reads == 1 ? 5 : 6;
+}
+
 public sealed record Raw(string Id, string Date, string Day, long Small);
 public sealed record OptionalNumbers(long? Small, double? Quantity);
 public readonly record struct NarrowNumbers(short? Small, int Quantity);
@@ -30,6 +42,7 @@ public sealed class EditProfile : Profile
     public EditProfile()
     {
         CreateMap<PatchRequest, Cart>().EnablePatch();
+        CreateMap<PatchFields, Cart>().EnablePatch();
         CreateMap<OptionalNumbers, NarrowNumbers>()
             .ForMember(d => d.Quantity, o => o.NullSubstitute(-1))
             .EnableTryMap();
@@ -99,6 +112,17 @@ public sealed class PatchPropertyTests
         guard = new(true);
         Assert.False(guarded.Patch(new(10, "A"), cart, ref guard).HasChanges);
         Assert.False(guard.Called);
+    }
+
+    [Fact]
+    public void PatchReadsOverriddenPropertiesOnce()
+    {
+        var patch = new ComputedPatch { Coupon = "first" };
+        var cart = new Cart();
+        var result = EditProfileMaps.PatchCart(patch, cart);
+        Assert.Equal(1, patch.Reads);
+        Assert.Equal((5, "first"), (cart.Quantity, cart.Coupon));
+        Assert.Equal(2, result.Mask.ChangedCount);
     }
 
     [Fact]

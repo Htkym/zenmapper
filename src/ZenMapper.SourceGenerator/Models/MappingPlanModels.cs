@@ -51,7 +51,8 @@ internal sealed record MemberBindingPlan(
     bool InitOnly, bool Required, int Argument, bool Explicit, BindingKind Kind, string Expression,
     string Projection, string? Precondition = null, string? Condition = null, string? Fallback = null,
     string? PatchType = null, string? Service = null, Pair? Nested = null, bool SourceNullable = false,
-    string? Parse = null, string? ErrorCode = null, bool Sensitive = false, ConditionalAccess? Access = null);
+    string? Parse = null, string? ErrorCode = null, bool Sensitive = false, ConditionalAccess? Access = null,
+    bool StablePatch = false);
 
 internal sealed record Candidate(ProfilePlan? Profile, CompositionPlanModel? Composition, EquatableArray<Issue> Issues);
 
