@@ -27,7 +27,7 @@ internal sealed record ProfilePlan(string Namespace, string Name, bool Public, E
 internal sealed record CompositionPlanModel(string Namespace, string Name, bool Public, EquatableArray<string> Profiles, Site Site);
 
 internal sealed record TypeMapPlanModel(
-    Site Site, Pair Pair, string SourceName, string TargetName, bool ValueSource, bool ValueTarget,
+    Site Site, Pair Pair, string SourceName, string TargetName, bool ValueSource,
     bool Public, bool Abstract, bool CanUpdate, bool Patch, bool TryMap, bool Projection, bool Deep, bool Strict,
     string? Construct, string? Convert, string? Converter, string? TryConverter,
     string? Before, string? After, Pair? Base, EquatableArray<Pair> Includes,

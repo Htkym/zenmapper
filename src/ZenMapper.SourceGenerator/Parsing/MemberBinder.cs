@@ -92,7 +92,7 @@ internal sealed partial class ProfileSyntaxParser
         if (d.Patch && !active.Any(b => b.PatchType != null)) issues.Add(new(10, site, "Patch cannot distinguish omitted fields. Use PatchValue<T>."));
         if (d.Patch && props.Any(p => p.GetMethod?.DeclaredAccessibility != Accessibility.Public && active.Any(b => b.Name == p.Name)))
             issues.Add(new(8, site, "Patch requires public getters to compare and restore values."));
-        return new(site, new(d.Source.Full(), d.Target.Full()), d.Source.Name, d.Target.Name, d.Source.IsValueType, d.Target.IsValueType,
+        return new(site, new(d.Source.Full(), d.Target.Full()), d.Source.Name, d.Target.Name, d.Source.IsValueType,
             d.Source.Visible() && d.Target.Visible(), abstractTarget, update, d.Patch, d.Try, d.Projection, d.Clone, d.Strict,
             d.Construct, d.Convert, d.Converter, d.TryConverter, d.Before, d.After, d.Base, d.Includes.ToArray(),
             props.Select(p => p.Name).ToArray(), bindings.ToArray(), strategy);
