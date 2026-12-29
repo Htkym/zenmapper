@@ -27,10 +27,14 @@ public sealed partial class Generation
         Assert.Contains(diagnostics, d => d.Id == "ZMAP0002" && d.GetMessage().Contains("Part"));
     }
 
-    [Fact]
-    public void TryMapChecksInheritedEnumRules()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void TryMapChecksInheritedEnumRules(bool baseFirst, bool explicitConversion)
     {
-        var input = Compile("""
+        const string parent = "CreateMap<A, B>().ForMember(d => d.State, o => o.MapFrom(s => s.Original));";
+        var input = Compile($$"""
             public enum X { Ready = 1 }
             public enum Y { Ready = 2 }
             public class A { public X Original { get; set; } }
@@ -41,13 +45,21 @@ public sealed partial class Generation
             {
                 public P()
                 {
-                    CreateMap<A, B>().ForMember(d => d.State, o => o.MapFrom(s => s.Original));
+                    {{(explicitConversion ? "CreateMap<X, Y>().ConvertUsing(s => Y.Ready);" : "")}}
+                    {{(baseFirst ? parent : "")}}
                     CreateMap<Child, ChildDto>().IncludeBase<A, B>().EnableTryMap();
+                    {{(baseFirst ? "" : parent)}}
                 }
             }
             """);
-        Driver().RunGeneratorsAndUpdateCompilation(input, out _, out var diagnostics, TestContext.Current.CancellationToken);
-        Assert.Contains(diagnostics, d => d.Id == "ZMAP0002" && d.GetMessage().Contains("State"));
+        Driver().RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics, TestContext.Current.CancellationToken);
+        if (explicitConversion)
+        {
+            Assert.Empty(diagnostics);
+            Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken)
+                .Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error));
+        }
+        else Assert.Contains(diagnostics, d => d.Id == "ZMAP0002" && d.GetMessage().Contains("State"));
     }
 
     [Theory]

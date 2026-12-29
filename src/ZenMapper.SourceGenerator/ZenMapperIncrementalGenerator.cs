@@ -183,6 +183,11 @@ internal sealed class MappingGraph
             }
             return route.Dependencies[key] = matches[0];
         }
+        MemberBindingPlan ResolveRegistration(MemberBindingPlan b) =>
+            b.Registered is { } option && scope.Any(r => r.Map.Pair == option.Pair && !r.Map.Synthetic && r.Map.Enum == null)
+                ? b with { Kind = option.Kind, Nested = option.Pair, Enum = null, ErrorCode = null }
+                : b;
+
         if (m.Base != null && Find(m.Base) is { } parent)
         {
             if (parent.Map.Base != null) Resolve(parent, scope);
@@ -190,6 +195,7 @@ internal sealed class MappingGraph
             var merged = m.Bindings.AsImmutableArray().Select(b =>
             {
                 if (b.Explicit || !inherited.TryGetValue(b.Name, out var rule)) return b;
+                rule = ResolveRegistration(rule);
                 if (m.Projection && !parent.Map.Projection && rule.Kind is BindingKind.Custom or BindingKind.Enum)
                     issues.Add(new(7, m.Site, $"Enable projection on the base map to inherit '{b.Name}'."));
                 if (m.TryMap && rule.Enum?.Arms != null && rule.ErrorCode == null)
@@ -202,10 +208,7 @@ internal sealed class MappingGraph
         }
         if (m.Bindings.AsImmutableArray().Any(b => b.Registered != null))
         {
-            var bindings = m.Bindings.AsImmutableArray().Select(b =>
-                b.Registered is { } option && scope.Any(r => r.Map.Pair == option.Pair && !r.Map.Synthetic && r.Map.Enum == null)
-                    ? b with { Kind = option.Kind, Nested = option.Pair, Enum = null, ErrorCode = null }
-                    : b).ToArray();
+            var bindings = m.Bindings.AsImmutableArray().Select(ResolveRegistration).ToArray();
             route.Map = m = m with { Bindings = bindings };
         }
         foreach (var b in m.Bindings)
