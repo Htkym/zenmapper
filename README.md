@@ -85,7 +85,9 @@ For a reviewable list of member bindings, run `dotnet build --no-incremental -p:
 
 Declare closed type pairs with `CreateMap<S, D>()` and select members with typed expressions. The generator has no reflection fallback, runtime type registration or string-based member selectors. It does not track object identity across a graph or carry a per-call context dictionary.
 
-For two profiles that map the same types, use their named static methods or [separate compositions](docs/mapping.md#isolate-configurations). When upgrading from 0.1.0, **rebuild projects that generate maps**. Typed dispatch and stream mapping require the exact registered destination type.
+If two profiles in the same assembly map the same type pair, [put them in separate compositions](docs/mapping.md#isolate-configurations) to avoid `ZMAP0009`. Then call the static method on the intended profile or use its mapper.
+
+When upgrading from 0.1.0, **rebuild projects that generate maps**. Typed dispatch and stream mapping require the exact registered destination type.
 
 ## Optional integrations
 
