@@ -90,18 +90,19 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
         }
     }
 
-    private void OpenDirectMethod(string result, string prefix, string implementation, string parameters = "", string arguments = "")
+    private void OpenDirectMethod(string result, string prefix, string? implementation, string parameters = "", string arguments = "",
+        string generics = "", string constraint = "")
     {
-        var name = prefix + route.Name;
+        var name = prefix + route.Name + generics;
         var signature = $"{route.Visibility} static {result} {name}";
         var inputs = $"{map.Source} source{parameters}{route.Parameters}";
         if (!map.ValueSource)
         {
             code.Line(Code.Inline);
-            code.Line($"{signature}(in {inputs}) => {name}(source{arguments}{route.Arguments});");
+            code.Line($"{signature}(in {inputs}){constraint} => {name}(source{arguments}{route.Arguments});");
         }
-        code.Line(implementation);
-        code.Open($"{signature}({(map.ValueSource ? "in " : "")}{inputs})");
+        if (implementation != null) code.Line(implementation);
+        code.Open($"{signature}({(map.ValueSource ? "in " : "")}{inputs}){constraint}");
         CheckSource();
     }
 
@@ -162,12 +163,14 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
             return;
         }
         if (b.Precondition != null) code.Open($"if ({b.Precondition})");
+        string? field = null;
         if (b.PatchType != null)
         {
-            code.Line($"var field{b.Bit} = {b.Expression};");
-            code.Open($"if (field{b.Bit}.IsSpecified)");
+            field = b.StablePatch ? b.Expression : $"field{b.Bit}";
+            if (!b.StablePatch) code.Line($"var {field} = {b.Expression};");
+            code.Open($"if ({field}.IsSpecified)");
         }
-        var value = Value(b, b.PatchType == null ? null : $"field{b.Bit}");
+        var value = Value(b, field);
         if (b.Condition != null || patch)
         {
             if (b.PatchType == null) code.Open("");
@@ -200,7 +203,7 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
             {
                 var value = field ?? $"patch{b.Bit}";
                 var test = field == null ? $"({patch} is var {value} && {value}.HasNonNullValue)" : $"{value}.HasNonNullValue";
-                return $"({test} ? {value}.Value : {b.Fallback ?? $"default({b.Type})"})";
+                return $"({test} ? {value}.GetValueOrDefault() : {b.Fallback ?? $"default({b.Type})"})";
             }
             expr = patch + ".GetValueOrDefault()";
         }

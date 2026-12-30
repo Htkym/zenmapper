@@ -15,6 +15,24 @@ public sealed class Cart : Entity
 }
 
 public sealed record PatchRequest(PatchValue<int> Quantity, PatchValue<string> Coupon);
+public class PatchFields
+{
+    public virtual PatchValue<int> Quantity { get; init; }
+    public PatchValue<string> Coupon { get; init; }
+}
+
+public sealed class ComputedPatch : PatchFields
+{
+    public int Reads { get; private set; }
+    public override PatchValue<int> Quantity => ++Reads == 1 ? 5 : 6;
+}
+
+public sealed class HiddenPatch : PatchFields
+{
+    public int Reads { get; private set; }
+    internal new PatchValue<string> Coupon => ++Reads == 1 ? "first" : "second";
+}
+
 public sealed record Raw(string Id, string Date, string Day, long Small);
 public sealed record OptionalNumbers(long? Small, double? Quantity);
 public readonly record struct NarrowNumbers(short? Small, int Quantity);
@@ -30,6 +48,8 @@ public sealed class EditProfile : Profile
     public EditProfile()
     {
         CreateMap<PatchRequest, Cart>().EnablePatch();
+        CreateMap<PatchFields, Cart>().EnablePatch();
+        CreateMap<HiddenPatch, Cart>().EnablePatch();
         CreateMap<OptionalNumbers, NarrowNumbers>()
             .ForMember(d => d.Quantity, o => o.NullSubstitute(-1))
             .EnableTryMap();
@@ -99,6 +119,44 @@ public sealed class PatchPropertyTests
         guard = new(true);
         Assert.False(guarded.Patch(new(10, "A"), cart, ref guard).HasChanges);
         Assert.False(guard.Called);
+    }
+
+    [Fact]
+    public void PatchReadsOverriddenPropertiesOnce()
+    {
+        var patch = new ComputedPatch { Coupon = "first" };
+        var cart = new Cart();
+        var result = EditProfileMaps.PatchCart(patch, cart);
+        Assert.Equal(1, patch.Reads);
+        Assert.Equal((5, "first"), (cart.Quantity, cart.Coupon));
+        Assert.Equal(2, result.Mask.ChangedCount);
+    }
+
+    [Fact]
+    public void PatchSnapshotsAGetterThatHidesAnInheritedAutoProperty()
+    {
+        var patch = new HiddenPatch();
+        var cart = new Cart();
+        EditProfileMaps.PatchCart(patch, cart);
+        Assert.Equal(1, patch.Reads);
+        Assert.Equal("first", cart.Coupon);
+    }
+
+    [Fact]
+    public void ReferenceRoutesBindToDelegatesAndKeepExplicitInCalls()
+    {
+        Func<PatchRequest, Cart, PatchResult<Cart>> apply = EditProfileMaps.PatchCart;
+        Func<OptionalNumbers, MapResult<NarrowNumbers>> parse = EditProfileMaps.TryMapToNarrowNumbers;
+        var cart = new Cart { Coupon = "é" };
+        var request = new PatchRequest(default, new string('é', 1));
+        Assert.False(apply(request, cart).HasChanges);
+        Assert.Equal(1, cart.CouponWrites);
+        request = request with { Coupon = "é" };
+        Assert.True(EditProfileMaps.PatchCart(in request, cart).Contains(CartMembers.Coupon));
+        Assert.Equal(2, cart.CouponWrites);
+        var numbers = new OptionalNumbers(23, 7.5);
+        Assert.Equal(new NarrowNumbers(23, 7), parse(numbers).Value);
+        Assert.Equal(parse(numbers).Value, EditProfileMaps.TryMapToNarrowNumbers(in numbers).Value);
     }
 
     [Fact]

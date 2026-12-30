@@ -38,8 +38,7 @@ internal sealed partial class DirectMapEmitter
             code.Line("]);");
             code.Close();
         }
-        code.Open($"{route.Visibility} static global::ZenMapper.MapResult<{map.Target}> TryMapTo{route.Name}(in {map.Source} source{route.Parameters})");
-        CheckSource();
+        OpenDirectMethod($"global::ZenMapper.MapResult<{map.Target}>", "TryMapTo", null);
         if (map.TryConverter != null)
         {
             code.Line($"if ({route.Service(map.TryConverter)}.TryConvert(in source, out var converted, out var message)) return new(converted);");

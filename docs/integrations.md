@@ -127,7 +127,7 @@ Console.WriteLine(response.Value.Total);
 
 This prints `100`. Accessing `Value` before mapping throws `InvalidOperationException`. To customize the response, implement `IMappedResponse<TSelf>`.
 
-For an `IAsyncEnumerable<Invoice>`, call `rows.MapStreamAsync<Invoice, InvoiceDto>(mapper, cancellationToken)`. The adapter maps one item at a time and forwards cancellation and disposal to the source.
+For an `IAsyncEnumerable<Invoice>`, call `rows.MapStreamAsync<Invoice, InvoiceDto>(mapper, cancellationToken)`. The adapter maps one item at a time and forwards cancellation and disposal to the source. The type pair must match a registered mapping exactly. If only `Invoice` to `InvoiceDto` is registered, requesting `Invoice` to `object` throws `InvalidOperationException` on the first item.
 
 With C# 15 and .NET 11, include `MapFailed<TDestination>` from `ZenMapper.Zendiator` in a response union. A `Before` callback can return this case to stop dispatch after a failed `TryMap`. Access `Result` for individual errors or `Errors` for messages grouped by path. The case implements `IValidationErrors`, so `Zendiator.AspNetCore` 2.1.0 returns HTTP 400 with `HttpValidationProblemDetails`.
 

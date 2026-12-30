@@ -60,7 +60,7 @@ public sealed class Tickets : Profile
 }
 ```
 
-Call `TicketsMaps.PatchTicket(edit, ticket)` and test `result.Contains(TicketMembers.Note)`. The mapper reads the requested field once. A missing field skips the getter on the destination. An equal value skips its setter. Strings use ordinal comparison.
+Call `TicketsMaps.PatchTicket(edit, ticket)` and test `result.Contains(TicketMembers.Note)`. The mapper evaluates a computed or virtual getter once. For an init-only auto-property declared on the source type, it reads the value only when the field is present. A missing field skips the getter on the destination. An equal value skips its setter. Strings use ordinal comparison.
 
 | Input | State | Effect on a nullable destination |
 | --- | --- | --- |
@@ -122,7 +122,7 @@ public sealed partial class StaffMapper;
 Use `PublicMapper.Default` and `StaffMapper.Default` for service-free configurations. DI extensions are named `AddPublicMapper()` and `AddStaffMapper()`. Resolve the concrete mapper when several configurations share a container. The last registration supplies the unqualified `IMapper`.
 
 `IMapper.Map<S, D>` and `MapInto<S, D>` require the exact registered pair. Generic callers that request an unregistered destination get an `InvalidOperationException` before any write.
-The generated type implements `ITypedMapper<S, D>` and, for mutable destinations, `ITypedUpdater<S, D>`. Each operation checks its destination type before calling user code. Handwritten implementations of these interfaces inherit the same check.
+The generated type implements `ITypedMapper<S, D>` and, for mutable destinations, `ITypedUpdater<S, D>`. Both interfaces are invariant for generated and handwritten mappers. When upgrading from 0.1.0, rebuild assemblies containing generated mappers and use the exact destination type in casts to either interface.
 The one-argument type form `Map<D>(object)` selects the source at runtime and can box a value type.
 
 ## Resolve mapping diagnostics

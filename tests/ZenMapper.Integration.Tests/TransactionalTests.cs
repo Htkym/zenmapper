@@ -83,18 +83,27 @@ public sealed class TransactionalTests
         var validator = InvoiceRules.Instance;
         var first = new InvoicePatch(40);
         var second = new InvoicePatch(50);
+        var invalid = new InvoicePatch(5, 6);
         for (int i = 0; i < 2000; i++)
+        {
             Mapper.PatchAndValidate((i & 1) == 0 ? first : second, invoice, validator);
+            Mapper.PatchAndValidate(invalid, invoice, validator);
+        }
         int changed = 0;
+        int restored = 0;
         var start = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 10000; i++)
         {
             var patch = (i & 2) == 0 ? first : second;
             var result = Mapper.PatchAndValidate(patch, invoice, validator);
             changed += result.Patch.ChangedCount;
+            var rejected = Mapper.PatchAndValidate(invalid, invoice, validator);
+            if (!rejected.IsValid && !rejected.HasChanges && invoice.Total == patch.Total.Value && invoice.Discount == 10)
+                restored++;
         }
         var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
         Assert.Equal(5000, changed);
+        Assert.Equal(10000, restored);
         Assert.Equal(0, bytes);
     }
 
