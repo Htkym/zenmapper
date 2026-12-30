@@ -56,13 +56,13 @@ internal static partial class CompositionMapperEmitter
             if (r.Map.Projection)
                 code.Line($"static global::System.Linq.Expressions.Expression<Func<{s}, {t}>> global::ZenMapper.ITypedProjector<{s}, {t}>.Projection => {r.Prefix}{r.Map.SourceName}To{r.Name}Projection;");
             if (r.Map.TryMap)
-                code.Line($"global::ZenMapper.MapResult<{t}> global::ZenMapper.ITypedFallibleMapper<{s}, {t}>.TryMap(in {s} source) => {r.Prefix}TryMapTo{r.Name}(in source{args});");
+                code.Line($"global::ZenMapper.MapResult<{t}> global::ZenMapper.ITypedFallibleMapper<{s}, {t}>.TryMap(in {s} source) => {r.Prefix}TryMapTo{r.Name}(source{args});");
             if (r.Map.Patch)
             {
                 var guarded = $"global::ZenMapper.IGuardedPatcher<{s}, {t}>";
                 var table = r.Owner.FullName.Substring(0, r.Owner.FullName.Length - r.Owner.Name.Length) + r.Name + "Members";
-                code.Line($"global::ZenMapper.PatchResult<{t}> global::ZenMapper.ITypedPatcher<{s}, {t}>.Patch(in {s} source, {t} destination) => {r.Prefix}Patch{r.Name}(in source, destination{args});");
-                code.Line($"global::ZenMapper.PatchResult<{t}> {guarded}.Patch<TGuard>(in {s} source, {t} destination, ref TGuard guard) => {r.Prefix}Patch{r.Name}(in source, destination, ref guard{args});");
+                code.Line($"global::ZenMapper.PatchResult<{t}> global::ZenMapper.ITypedPatcher<{s}, {t}>.Patch(in {s} source, {t} destination) => {r.Prefix}Patch{r.Name}(source, destination{args});");
+                code.Line($"global::ZenMapper.PatchResult<{t}> {guarded}.Patch<TGuard>(in {s} source, {t} destination, ref TGuard guard) => {r.Prefix}Patch{r.Name}(source, destination, ref guard{args});");
                 code.Line($"bool {guarded}.TryGetMemberName(ushort memberId, [global::System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? memberName) => {table}.TryGetMemberName(memberId, out memberName);");
             }
             if (r.Map.CanUpdate)

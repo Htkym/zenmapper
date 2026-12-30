@@ -39,7 +39,7 @@ internal sealed partial class DirectMapEmitter
         var constraint = guarded ? $" where TGuard : struct, global::ZenMapper.IPatchGuard<{map.Target}>" : "";
         var result = $"global::ZenMapper.PatchResult<{map.Target}>";
         var returns = fallible ? $"global::ZenMapper.MapResult<{result}>" : result;
-        OpenDirectMethod(returns, fallible ? "TryPatch" : "Patch", !guarded && !map.TryMap ? Code.Inline : null,
+        OpenDirectMethod(returns, fallible ? "TryPatch" : "Patch", !map.TryMap ? Code.Inline : null,
             $", {map.Target} destination{guard}", guarded ? ", destination, ref guard" : ", destination", generics, constraint);
         code.Line(DestinationGuard);
         if (map.TryMap) Preflight(fallible ? result : null);
@@ -63,8 +63,10 @@ internal sealed partial class DirectMapEmitter
         code.Line($"var mask = new global::ZenMapper.PatchMask<{map.Target}>({arguments});");
         if (guarded)
         {
-            code.Line("accepted = mask.IsEmpty || guard.Accept(destination, mask);");
-            code.Line("return accepted ? new(mask) : default;");
+            code.Open("if (mask.IsEmpty || guard.Accept(destination, mask))");
+            code.Line("accepted = true;");
+            code.Line("return new(mask);");
+            code.Close();
             code.Close();
             code.Open("finally");
             code.Open("if (!accepted)");
@@ -75,6 +77,7 @@ internal sealed partial class DirectMapEmitter
             }
             code.Close();
             code.Close();
+            code.Line("return default;");
         }
         else code.Line(fallible ? $"return new(new {result}(mask));" : "return new(mask);");
         code.Close();
