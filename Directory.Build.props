@@ -5,9 +5,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsPackable>false</IsPackable>
-    <Version>0.1.0</Version>
-    <ZenValidationVersion>0.2.0</ZenValidationVersion>
-    <ZendiatorVersion>2.1.0</ZendiatorVersion>
+    <Version>0.2.0</Version>
+    <ZenValidationVersion>0.3.0</ZenValidationVersion>
+    <ZendiatorVersion>2.2.0</ZendiatorVersion>
     <Authors>tkym</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/Htkym/zenmapper</RepositoryUrl>

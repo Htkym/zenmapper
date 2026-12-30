@@ -25,7 +25,18 @@ public sealed class Orders : global::ZenMapper.Profile
 }
 ```
 
-Review profiles that have no automatic action. The action accepts top-level profiles with a parameterless constructor, generic `CreateMap` calls and compatible inline member rules. Captured profile state, string-based selectors and custom resolution logic require manual changes.
+The action accepts a concrete, top-level profile with one parameterless constructor and static `CreateMap<S, D>()` chains. It recognizes these forms when their signatures and dependencies are compatible.
+
+| Rule | Supported shape |
+| --- | --- |
+| `ForMember` | A property selector with `MapFrom`, `NullSubstitute`, `Ignore`, `PreCondition(s => ...)` or `Condition(s => ...)` |
+| `ForCtorParam` | A constant parameter name and a compatible `MapFrom` expression |
+| `BeforeMap` and `AfterMap` | A synchronous two-parameter lambda |
+| `Include` and `IncludeBase` | Two generic arguments and no runtime arguments |
+| `ConstructUsing` and `ConvertUsing` | An inline one-parameter expression. Use a whole-object converter on its own. |
+| `ReverseMap` | A reversible chain with compatible reverse rules |
+
+Captured state, inaccessible helpers or accessors, context parameters, string-based member selectors and incompatible overloads require manual review. Hooks and expressions run in a separate generated class. Move required logic to an accessible method or supply an explicit service. The action changes the profile declaration. Update callers and DI registration separately.
 
 If `ZMAP0002` identifies a condition or `CreateMap(Type, Type)`, move each fixed set of mappings into its own profile. Use separate `[ZenMapperComposition]` classes and select a mapper at the application boundary.
 
@@ -36,6 +47,19 @@ Build the consumer project after applying the changes.
 - For `ZMAP0001`, map each missing property or choose **Ignore unmapped member**. Inspect the diff before accepting **Fix All**. Required members need an explicit source.
 - Keep `ReverseMap()` for reversible transfers. If `ZMAP0005` flags a calculated value, add a reverse rule or remove the reverse mapping.
 - Compare null handling and reference sharing with the existing application tests. A missing nested object and an explicit fallback deserve separate cases.
+
+## Enable a missing operation
+
+When a typed mapper call points to one editable map, Quick Actions can add a missing option to that declaration, including a declaration in another file. The fix checks that regeneration produces the requested operation.
+
+| Call or rule | Diagnostic | Suggested addition |
+| --- | --- | --- |
+| `ProjectTo<S, D>` | `ZMAP0007` | `.EnableProjection()` |
+| `Patch<S, D>` | `ZMAP0008` | `.EnablePatch()` |
+| `TryMap<S, D>` | `ZMAP0003` | `.EnableTryMap()` |
+| `TryParseFrom` on a map without `TryMap` | `ZMAP0002` | `.EnableTryMap()` |
+
+These diagnostic IDs also cover other mistakes. Check the diagnostic text. When a pair is ambiguous or a rule cannot use the operation, review the mapping manually.
 
 ## Move callers
 

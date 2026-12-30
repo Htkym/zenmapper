@@ -4,15 +4,15 @@ For DTO mapping alone, install only `ZenMapper`. On .NET 10 and .NET 11, choose 
 
 | Task | Packages to add alongside `ZenMapper` |
 | --- | --- |
-| Validate an object or reject an invalid patch | `ZenMapper.ZenValidation` and `ZenValidation` 0.2.0 |
-| Map a mediator response or an async stream | `ZenMapper.Zendiator` and `Zendiator` 2.1.0 |
+| Validate an object or reject an invalid patch | `ZenMapper.ZenValidation` and `ZenValidation` 0.3.0 |
+| Map a mediator response or an async stream | `ZenMapper.Zendiator` and `Zendiator` 2.2.0 |
 
 ## Validate an invoice
 
 ```sh
-dotnet add package ZenMapper --version 0.1.0
-dotnet add package ZenMapper.ZenValidation --version 0.1.0
-dotnet add package ZenValidation --version 0.2.0
+dotnet add package ZenMapper --version 0.2.0
+dotnet add package ZenMapper.ZenValidation --version 0.2.0
+dotnet add package ZenValidation --version 0.3.0
 ```
 
 The adapter uses `ZenValidation.Abstractions` and has no Zendiator dependency. The `ZenValidation` package generates the validator in this example.
@@ -77,9 +77,9 @@ The output is `(False, False, 100)`. The generated patcher checks the dependent 
 ## Map a response or stream
 
 ```sh
-dotnet add package ZenMapper --version 0.1.0
-dotnet add package ZenMapper.Zendiator --version 0.1.0
-dotnet add package Zendiator --version 2.1.0
+dotnet add package ZenMapper --version 0.2.0
+dotnet add package ZenMapper.Zendiator --version 0.2.0
+dotnet add package Zendiator --version 2.2.0
 ```
 
 Register `services.AddZenMapper()` and `services.AddZendiator()` in the application. This example works without ZenValidation. In a new project, put the following in `Fetch.cs`.
@@ -129,13 +129,13 @@ This prints `100`. Accessing `Value` before mapping throws `InvalidOperationExce
 
 For an `IAsyncEnumerable<Invoice>`, call `rows.MapStreamAsync<Invoice, InvoiceDto>(mapper, cancellationToken)`. The adapter maps one item at a time and forwards cancellation and disposal to the source. The type pair must match a registered mapping exactly. If only `Invoice` to `InvoiceDto` is registered, requesting `Invoice` to `object` throws `InvalidOperationException` on the first item.
 
-With C# 15 and .NET 11, include `MapFailed<TDestination>` from `ZenMapper.Zendiator` in a response union. A `Before` callback can return this case to stop dispatch after a failed `TryMap`. Access `Result` for individual errors or `Errors` for messages grouped by path. The case implements `IValidationErrors`, so `Zendiator.AspNetCore` 2.1.0 returns HTTP 400 with `HttpValidationProblemDetails`.
+With C# 15 and .NET 11, include `MapFailed<TDestination>` from `ZenMapper.Zendiator` in a response union. A `Before` callback can return this case to stop dispatch after a failed `TryMap`. Access `Result` for individual errors or `Errors` for messages grouped by path. The case implements `IValidationErrors`, so `Zendiator.AspNetCore` 2.2.0 returns HTTP 400 with `HttpValidationProblemDetails`.
 
 ## Combine validation and mapping
 
 To validate a patch inside a handler, install both adapters and call `PatchAndValidate` as in the invoice example. Check `IsValid` before saving. This path needs no validation middleware.
 
-For request validation before the handler, also install `ZenValidation.Zendiator` 0.2.0. Import `ZenValidation`, `ZenValidation.Zendiator` and `ZenMapper.Zendiator`. Register the modules together in place of the plain `AddZendiator()` call.
+For request validation before the handler, also install `ZenValidation.Zendiator` 0.3.0. Import `ZenValidation`, `ZenValidation.Zendiator` and `ZenMapper.Zendiator`. Register the modules together in place of the plain `AddZendiator()` call.
 
 ```csharp
 services.AddZenValidation();
@@ -152,6 +152,6 @@ Implement `IValidatedOrThrow` and define a validator for the request to reject i
 
 After a successful patch, call `result.Patch.ToCascaded<TModel, TResponse, TEvent>(in entity, mapper, eventFactory)` to map the response and create a reference event only when the patch changed a property. Use `ToCascadedValue` for a struct event. The four-type overload accepts separate outbox and notification factories.
 
-Save the entity and write the outbox in the same transaction. Supply an `IOutboxSink` and transaction middleware that commits before notifications run. The mapper constructs messages and leaves persistence to the application. Add `Zendiator.PubSub` 2.1.0 and call `c.UsePubSub()` for dynamic subscriptions.
+Save the entity and write the outbox in the same transaction. Supply an `IOutboxSink` and transaction middleware that commits before notifications run. The mapper constructs messages and leaves persistence to the application. Add `Zendiator.PubSub` 2.2.0 and call `c.UsePubSub()` for dynamic subscriptions.
 
 See [C# mapping rules](mapping.md) for partial updates, error handling and dependency injection.

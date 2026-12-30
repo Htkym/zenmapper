@@ -106,6 +106,40 @@ internal static class Paired
         Compare("M13-conversion", scopedConversion,
             (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedConversion.Manual(); },
             (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedConversion.ZenMapper(); });
+        using var scopedNested = new ScopedNestedBenchmarks();
+        Compare("M13-nested", scopedNested,
+            (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedNested.Manual(); },
+            (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedNested.ZenMapper(); });
+        using var scopedCollection10 = new ScopedCollection10Benchmarks();
+        Compare("M13-lines10", scopedCollection10,
+            (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedCollection10.Manual(); },
+            (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedCollection10.ZenMapper(); });
+        using var scopedCollection1000 = new ScopedCollection1000Benchmarks();
+        Compare("M13-lines1000", scopedCollection1000,
+            (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedCollection1000.Manual(); },
+            (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedCollection1000.ZenMapper(); });
+        using var scopedValueCollection = new ScopedValueCollectionBenchmarks();
+        Compare("M13-points", scopedValueCollection,
+            (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedValueCollection.Manual(); },
+            (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedValueCollection.ZenMapper(); });
+        using var scopedManualUpdate = new ScopedUpdateBenchmarks();
+        using var scopedUpdate = new ScopedUpdateBenchmarks();
+        Compare("M13-update", scopedUpdate,
+            (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedManualUpdate.Manual(); },
+            (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedUpdate.ZenMapper(); });
+        using var scopedManualBuffer = new ScopedBufferBenchmarks();
+        using var scopedBuffer = new ScopedBufferBenchmarks();
+        Compare("M13-buffer", scopedBuffer,
+            (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedManualBuffer.Manual(); },
+            (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedBuffer.ZenMapper(); });
+        using var scopedArray = new ScopedArrayBenchmarks();
+        Compare("M13-array", scopedArray,
+            (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedArray.Manual(); },
+            (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedArray.ZenMapper(); });
+        using var scopedPolymorphic = new ScopedPolymorphicBenchmarks();
+        Compare("M13-derived", scopedPolymorphic,
+            (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedPolymorphic.Manual(); },
+            (n, output) => { for (int i = 0; i < n; i++) output[i & 7] = scopedPolymorphic.ZenMapper(); });
     }
 
     private static void Compare<T>(string name, Suite<T> suite, Batch<T> manual, Batch<T> zen)

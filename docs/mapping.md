@@ -14,6 +14,29 @@ The generator emits a static class named after the profile with the suffix `Maps
 
 For reference sources, you can pass a generated map as a method group, for example `orders.Select(SalesMaps.MapToOrderDto)` with an in-memory `IEnumerable<Order>`. Explicit `in` calls still work. Value-type maps take a readonly reference. Use `MapToOrderDtoList` to materialize a whole list or [project a query](#project-a-query) for EF Core.
 
+## Review what gets copied
+
+Use `[MapSensitive]` on a source field or property to catch accidental copies through a name match or flattened path. For example, adding `Email` to a public DTO would expose an address if a convention copied it. This profile explicitly omits the value.
+
+```csharp
+public sealed record Customer(int Id, [property: MapSensitive] string Email);
+public sealed class PublicCustomer
+{
+    public int Id { get; set; }
+    public string? Email { get; set; }
+}
+
+public sealed class Customers : Profile
+{
+    public Customers() => CreateMap<Customer, PublicCustomer>()
+        .ForMember(d => d.Email, o => o.Ignore());
+}
+```
+
+Removing `ForMember` triggers `ZMAP0011`. When the recipient is allowed to see the address, explicitly choose `o.MapFrom(s => s.Email)`. Review custom selectors and converters yourself. The diagnostic checks implicit copies. For an existing destination, `Ignore` leaves its previous value intact, so use a new DTO or clear any stale private values before returning it.
+
+Run `dotnet build --no-incremental -p:ZenMapperEmitPlan=true` and inspect `obj/ZenMapperPlan.md`. The first target framework writes this file. Other targets write under their intermediate paths, for example `obj/Release/net11.0/ZenMapperPlan.md`. The report lists source expressions, ignored members, null handling, patch bits and available operations. Keep the report private if expressions include application data.
+
 ## Bind destination members
 
 An explicit `ForMember` takes precedence over a matching property or a flattened path. For example, `CustomerAddressCity` can read `source.Customer?.Address?.City`. Use `NullSubstitute` for a constant fallback. An explicit `Ignore` leaves an existing value alone.
@@ -35,11 +58,37 @@ On mutable DTOs, `ConstructUsing(static _ => new OrderDto())` selects the parame
 
 `BeforeMap` runs after construction and before mutable assignments. A member's `PreCondition` runs before reading the input. A `Condition` can inspect the resulting candidate and the destination. `AfterMap` runs after assignments. Conditional assignments require mutable properties.
 
+## Map enums and collection members
+
+For distinct enum types, ZenMapper matches field names with ordinal, case-sensitive comparison. Identical names, values and underlying types allow a cast. A cast preserves the numeric value, including unnamed values. For compatible names with different numbers or storage types, the generator emits a switch.
+
+```csharp
+public enum Stage { Draft = 1, Sent = 2 }
+public enum WireStage : byte { Draft = 10, Sent = 20 }
+public sealed record Letter(Stage State);
+public sealed record Message(WireStage State);
+
+public sealed class Mail : Profile
+{
+    public Mail() => CreateMap<Letter, Message>().EnableTryMap();
+}
+```
+
+`MailMaps.TryMapToMessage(new Letter(Stage.Sent))` returns a message with `WireStage.Sent`. An unknown numeric value gives a conversion error for `State`.
+
+With an ordinary switch map, an unknown value throws `ArgumentOutOfRangeException`. The generator checks these switches before it starts writing members in `MapInto` and `Patch`. Application callbacks can still have side effects.
+
+A switch covers declared values. Use an explicit converter for flag combinations, missing names or ambiguous aliases. A registered `ConvertUsing` for a pair takes precedence over automatic matching. A query can project a matching cast. A switch requires an in-memory map or a provider-compatible conversion expression. Use `TryConvertUsing` for a fallible whole-object converter.
+
+A collection member can target `IEnumerable<T>`, `IReadOnlyCollection<T>` or `ICollection<T>` as well as a list, a list interface or a one-dimensional array. Register the element pair. Converting elements materializes a collection immediately, even when the destination is `IEnumerable<T>`. An assignable collection with the same element type can be shared when no element map or clone is requested.
+
 ## Control sharing and dispatch
 
 Same-type references are shared by default. Use `CloneReferences()` for independent copies of supported nested objects and collections. Register a child map for different source and destination types. Break recursive graphs with an explicit `Ignore` or shared reference. Deep mapping does not preserve identity across distinct paths.
 
-Use `Include<Cat, CatDto>()` on a base map to dispatch derived instances. Register the derived pair too. Add `IncludeBase<Animal, AnimalDto>()` to inherit explicit member rules. `ReverseMap()` handles direct renames and one level of flattening. Supply explicit reverse rules when the original values cannot be recovered.
+Use `Include<Cat, CatDto>()` on a base map to dispatch derived instances. Register the derived pair too. Add `IncludeBase<Animal, AnimalDto>()` to inherit explicit member rules.
+
+`ReverseMap()` handles direct renames and one level of flattening. Supply explicit reverse rules when the original values cannot be recovered. After `ReverseMap()`, `EnableProjection()` applies to the reverse direction. Use `ConstructUsing(...)` for a reverse factory when mapping in memory. A custom factory cannot be projected.
 
 A mapped list owns its storage. [Choose a mapping API](performance.md) based on whether you need new objects, reusable storage or an existing destination.
 Keep the input list unchanged during a map. A span destination shorter than the source fails before any write. For overlapping spans of the same type, the loop selects the safe copy direction. If user code throws during a batch, earlier writes can remain visible.
@@ -72,7 +121,9 @@ For a non-nullable value type, explicit null uses the type's default value unles
 
 Bit positions follow public instance properties in base-to-derived declaration order, including ignored and read-only properties. Use generated tokens and avoid persisting raw masks across model revisions. The 16-byte mask stores bits 0 through 127. Any change beyond that range saturates both words. A saturated mask reports `Overflowed` and requests full validation. All 128 tracked properties changing at once produce the same conservative result. In this case `ChangedCount` reports 128 and membership cannot identify the exact changed subset.
 
-For rollback on validation failure, use [PatchAndValidate](integrations.md). Plain patching cannot reverse side effects outside the model.
+For a local business rule, pass a struct implementing `IPatchGuard<Ticket>` by `ref` to `TicketsMaps.PatchTicket(edit, ticket, ref guard)`. The guard sees the updated object and its change mask. If it returns false, the patcher restores the changed values in reverse order and returns an empty result. If the guard throws, the patcher restores the values and propagates the exception. An empty patch skips the guard.
+
+For validation rules, use [PatchAndValidate](integrations.md#validate-an-invoice). Both paths assume setters can restore the old values. A patch cannot undo external side effects or additional mutations made by the guard.
 
 ## Handle invalid input
 
@@ -124,6 +175,10 @@ Use `PublicMapper.Default` and `StaffMapper.Default` for service-free configurat
 `IMapper.Map<S, D>` and `MapInto<S, D>` require the exact registered pair. Generic callers that request an unregistered destination get an `InvalidOperationException` before any write.
 The generated type implements `ITypedMapper<S, D>` and, for mutable destinations, `ITypedUpdater<S, D>`. Both interfaces are invariant for generated and handwritten mappers. When upgrading from 0.1.0, rebuild assemblies containing generated mappers and use the exact destination type in casts to either interface.
 The one-argument type form `Map<D>(object)` selects the source at runtime and can box a value type.
+
+## Find a method for types with the same name
+
+When both `CreateMap<Input, V1.Order>()` and `CreateMap<Input, V2.Order>()` occur in `Orders`, use `OrdersMaps.MapToV1_Order(input)` and `OrdersMaps.MapToV2_Order(input)`. For a collision, the generator includes the qualified type in the method name and converts punctuation to underscores. Closed generic types can also receive distinct names. Check the [mapping plan](#review-what-gets-copied) or completion list for the exact spelling, including any numeric suffix. Typed calls such as `mapper.Map<Input, V2.Order>(input)` use the type pair directly.
 
 ## Resolve mapping diagnostics
 
