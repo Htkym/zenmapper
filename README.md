@@ -1,17 +1,19 @@
 # ZenMapper — C# object mapping for .NET
 
-[日本語](README.ja.md) · [Mapping rules](docs/mapping.md) · [Migrate from AutoMapper](docs/migration.md) · [ZenValidation and Zendiator](docs/integrations.md) · [Performance](#object-mapper-benchmarks-on-net-10-and-net-11)
+[日本語](README.ja.md) · [Documentation index](llms.txt) · [Mapping rules](docs/mapping.md) · [Migrate from AutoMapper](docs/migration.md) · [ZenValidation and Zendiator](docs/integrations.md) · [Performance](#object-mapper-benchmarks-on-net-10-and-net-11)
 
-ZenMapper is a compile-time object mapper for .NET 10 and .NET 11. A Roslyn incremental source generator turns AutoMapper-style `Profile` and `CreateMap` declarations into typed C# methods for mapping objects to DTOs. It checks mapping rules at build time and supports Native AOT.
+ZenMapper turns AutoMapper-style `Profile` declarations into typed C# methods for .NET 10 and .NET 11. Call `OrdersMaps.MapToOrderDto(order)` directly or pass the method to LINQ with `orders.Select(OrdersMaps.MapToOrderDto)`. The profile name tells you which rules apply. Generated maps work with Native AOT.
 
-The generator supports partial updates that distinguish missing fields from explicit nulls, `TryMap` conversions that return errors, and `ProjectTo` expressions for EF Core queries.
+- **Catch accidental copies at build time.** Mark a source property `[MapSensitive]`. An implicit copy fails with `ZMAP0011` until you explicitly map or ignore it. Review the source expression for each destination in `obj/ZenMapperPlan.md`.
+- **Keep partial updates reversible.** `PatchValue<T>` distinguishes a missing field from an explicit null. A generated guard can reject an edit and restore the original values. The [two-field rollback](docs/performance.md#patch-and-rollback) allocated **0 B** after warmup.
+- **Parse and copy in batches.** [`TryMap`](docs/mapping.md#handle-invalid-input) returns the path and error code of a bad field. The [measurements](#object-mapper-benchmarks-on-net-10-and-net-11) include valid input and one error at **0 B**, plus the `Bitwise` bulk copy for compatible structs.
 
 ## Install ZenMapper from NuGet
 
 The package ships separate `net10.0` and `net11.0` assemblies. Use C# 14 or later. Add it to the project that defines the profiles.
 
 ```sh
-dotnet add package ZenMapper --version 0.1.0
+dotnet add package ZenMapper --version 0.2.0
 ```
 
 [ZenMapper](src/ZenMapper/README.md) includes the source generator, diagnostics and code fixes. Domain projects can reference the dependency-free [ZenMapper.Abstractions](src/ZenMapper.Abstractions/README.md) for the contracts alone.
@@ -46,11 +48,14 @@ public sealed class Orders : Profile
 ZenMapper generates `OrdersMaps` and `AppZenMapper` in `Shop`. Call them from `Program.cs`.
 
 ```csharp
+using System.Linq;
 using Shop;
 using ZenMapper;
 
 var order = new Order(7, 12.50m, 3, null);
 var dto = OrdersMaps.MapToOrderDto(order);
+Order[] orders = [order];
+var batch = orders.Select(OrdersMaps.MapToOrderDto).ToArray();
 OrdersMaps.MapIntoOrderDto(order with { Quantity = 4 }, dto);
 
 IMapper mapper = AppZenMapper.Default;
@@ -59,6 +64,8 @@ var query = mapper.ProjectTo<Order, OrderDto>(new[] { order }.AsQueryable());
 ```
 
 Here `dto.Total` is 50 and `other.Coupon` is `"NONE"`. For DI, import the profile namespace and call `services.AddZenMapper()`. The mapper is a singleton when it needs no services. With a resolver, it uses the current scope.
+
+For a reviewable list of member bindings, run `dotnet build --no-incremental -p:ZenMapperEmitPlan=true` and open `obj/ZenMapperPlan.md`. Each row shows the source expression, null handling, copy policy and supported operations. [See how to handle sensitive fields](docs/mapping.md#review-what-gets-copied).
 
 ## Choose a mapping API
 
@@ -73,14 +80,20 @@ Here `dto.Total` is 50 and `other.Coupon` is `"NONE"`. For DI, import the profil
 
 [Mapping rules and diagnostics](docs/mapping.md) explain null handling, constructors, reference sharing and how to fix ZMAP errors.
 
+## Boundaries and non-goals
+
+Declare closed type pairs with `CreateMap<S, D>()` and select members with typed expressions. The generator has no reflection fallback, runtime type registration or string-based member selectors. It does not track object identity across a graph or carry a per-call context dictionary.
+
+For two profiles that map the same types, use their named static methods or [separate compositions](docs/mapping.md#isolate-configurations). When upgrading from 0.1.0, **rebuild projects that generate maps**. Typed dispatch and stream mapping require the exact registered destination type.
+
 ## Optional integrations
 
 `ZenMapper` works on its own. Install either adapter or combine them in the same application.
 
 | Add to your project | Use it for |
 | --- | --- |
-| [ZenMapper.ZenValidation](src/ZenMapper.ZenValidation/README.md) with ZenValidation 0.2.0 | Revalidate changed properties and roll back rejected patches. |
-| [ZenMapper.Zendiator](src/ZenMapper.Zendiator/README.md) with Zendiator 2.1.0 | Map responses and streams, return typed errors and create messages for committed changes. |
+| [ZenMapper.ZenValidation](src/ZenMapper.ZenValidation/README.md) with ZenValidation 0.3.0 | Revalidate changed properties and roll back rejected patches. |
+| [ZenMapper.Zendiator](src/ZenMapper.Zendiator/README.md) with Zendiator 2.2.0 | Map responses and streams, return typed errors and create messages for committed changes. |
 
 See [validation, response mapping and using both adapters](docs/integrations.md) for registration and examples.
 
@@ -99,7 +112,7 @@ Each cell shows **mean time / managed bytes allocated** per operation. Lists inc
 - The profile selects a parameterless constructor with `ConstructUsing` for mutable DTOs with multiple constructors.
 - The direct order DTO tests ran separately. M01 measures repeated calls. M14 averages one call in each of 16 fresh processes, excluding process startup.
 
-The M08 and M09 rows marked `+ validation` used ZenValidation 0.1.0. For new projects, [install ZenValidation 0.2.0](docs/integrations.md#validate-an-invoice) alongside `ZenMapper.ZenValidation`.
+The M08 and M09 rows marked `+ validation` used ZenValidation 0.1.0. For new projects, [install ZenValidation 0.3.0](docs/integrations.md#validate-an-invoice) alongside `ZenMapper.ZenValidation`.
 
 ### .NET 10
 

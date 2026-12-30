@@ -1,11 +1,11 @@
 # ZenMapper.Zendiator for .NET mediator responses and async streams
 
-Use typed DTO mapping inside a Zendiator request scope or map an `IAsyncEnumerable<T>` one item at a time. The package targets .NET 10 and .NET 11 and uses Zendiator 2.1.0. It works independently of ZenValidation.
+Use typed DTO mapping inside a Zendiator request scope or map an `IAsyncEnumerable<T>` one item at a time. The package targets .NET 10 and .NET 11 and uses Zendiator 2.2.0. It works independently of ZenValidation.
 
 ```sh
-dotnet add package ZenMapper --version 0.1.0
-dotnet add package ZenMapper.Zendiator --version 0.1.0
-dotnet add package Zendiator --version 2.1.0
+dotnet add package ZenMapper --version 0.2.0
+dotnet add package ZenMapper.Zendiator --version 0.2.0
+dotnet add package Zendiator --version 2.2.0
 ```
 
 Register `services.AddZenMapper()` and `services.AddZendiator()`. Import `ZenMapper.Zendiator`. Use `[MapResultTo]` on a request that returns `MappedResponse<TSource, TDestination>`. For async streams call `MapStreamAsync<TSource, TDestination>(mapper, cancellationToken)`. Read `Value` after the mediator completes the request.

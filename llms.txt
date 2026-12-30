@@ -2,6 +2,13 @@
 
 > ZenMapper is a C# object mapper for .NET 10 and .NET 11 with Native AOT support. A Roslyn source generator creates typed DTO mappings from AutoMapper-style Profile and CreateMap rules. Install the ZenMapper NuGet package in the project that defines those profiles.
 
+## Four rules for generating mappings
+
+1. Declare each closed pair with `CreateMap<S, D>()` in a `Profile`. Use the named static method, for example `OrdersMaps.MapToOrderDto(order)`. With `IMapper` or a stream, supply the exact registered types. Separate profiles that map the same pair into different compositions.
+2. Review implicit copies. Treat `[MapSensitive]` and `ZMAP0011` as a decision about data exposure. Use `Ignore` unless the transfer is explicitly allowed. Inspect `obj/ZenMapperPlan.md` after `dotnet build --no-incremental -p:ZenMapperEmitPlan=true`.
+3. For partial updates use `PatchValue<T>` with `EnablePatch()`. Preserve the distinction between omitted, null and set. Check the committed mask after a guard or `PatchAndValidate` before publishing changes.
+4. Add `.EnableTryMap()` to each fallible pair and inspect `IsSuccess` before reading `Value`. Opt in to `EnableProjection()` separately for queries and verify provider translation. Use a normal mapping after materialization for hooks, resolvers or a switch between enum values.
+
 ## Start here
 
 - [Install ZenMapper, map an order and compare .NET object mappers](https://raw.githubusercontent.com/Htkym/zenmapper/main/README.md)
@@ -14,7 +21,7 @@
 
 - [ZenMapper.Abstractions](https://raw.githubusercontent.com/Htkym/zenmapper/main/src/ZenMapper.Abstractions/README.md) shares contracts and patch models with domain projects.
 - [ZenMapper](https://raw.githubusercontent.com/Htkym/zenmapper/main/src/ZenMapper/README.md) runs on its own. Use either or both optional adapters below.
-- [ZenMapper.ZenValidation](https://raw.githubusercontent.com/Htkym/zenmapper/main/src/ZenMapper.ZenValidation/README.md) supports ZenValidation 0.2.0 for incremental validation and rollback.
-- [ZenMapper.Zendiator](https://raw.githubusercontent.com/Htkym/zenmapper/main/src/ZenMapper.Zendiator/README.md) supports Zendiator 2.1.0 for mediator responses, async streams and MapFailed.
+- [ZenMapper.ZenValidation](https://raw.githubusercontent.com/Htkym/zenmapper/main/src/ZenMapper.ZenValidation/README.md) supports ZenValidation 0.3.0 for incremental validation and rollback.
+- [ZenMapper.Zendiator](https://raw.githubusercontent.com/Htkym/zenmapper/main/src/ZenMapper.Zendiator/README.md) supports Zendiator 2.2.0 for mediator responses, async streams and MapFailed.
 - [Use both adapters](https://raw.githubusercontent.com/Htkym/zenmapper/main/docs/integrations.md) covers DI, validation middleware, HTTP 400 errors, cascaded messages and transaction boundaries.
-- [Native AOT example](https://github.com/Htkym/zenmapper/tree/main/samples/ZenMapper.AotSmoke) demonstrates mapping and JSON patch handling.
+- [Native AOT example](https://raw.githubusercontent.com/Htkym/zenmapper/main/samples/ZenMapper.AotSmoke/Program.cs) demonstrates mapping and JSON patch handling.

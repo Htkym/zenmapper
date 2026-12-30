@@ -1,17 +1,19 @@
 # ZenMapper — .NET 向けの C# オブジェクトマッパー
 
-[English](README.md) · [マッピング規則](docs/mapping.md) · [AutoMapper からの移行](docs/migration.md) · [ZenValidation と Zendiator](docs/integrations.md) · [性能比較](#net-10-と-net-11-のオブジェクトマッパー比較)
+[English](README.md) · [Documentation index](llms.txt) · [マッピング規則](docs/mapping.md) · [AutoMapper からの移行](docs/migration.md) · [ZenValidation と Zendiator](docs/integrations.md) · [性能比較](#net-10-と-net-11-のオブジェクトマッパー比較)
 
-ZenMapper は .NET 10 と .NET 11 に対応する C# のオブジェクトマッパーです。Roslyn の増分ソースジェネレーターが、AutoMapper と同様の `Profile` と `CreateMap` から DTO の変換コードを生成します。ビルド時に設定を検査し、Native AOT にも対応します。
+ZenMapper は、AutoMapper と同じように `Profile` に書いた変換規則から、型付きの C# メソッドを生成します。`OrdersMaps.MapToOrderDto(order)` と直接呼び出せるので、どのプロファイルを使うかがコードから分かります。LINQ でも `orders.Select(OrdersMaps.MapToOrderDto)` と書けます。.NET 10 と .NET 11 に対応し、Native AOT でも動作します。
 
-未指定と明示的な null を区別する差分更新、変換失敗を返す `TryMap`、EF Core の LINQ クエリで使える `ProjectTo` を生成できます。
+- **機密項目のコピーをビルド時に検出します。** 変換元のプロパティに `[MapSensitive]` を付けると、暗黙のコピーが `ZMAP0011` でエラーになります。コピーするか除外するかを明示してください。各項目の変換式は `obj/ZenMapperPlan.md` で確認できます。
+- **差分更新を取り消せます。** `PatchValue<T>` は未指定と明示的な null を区別します。更新を拒否して[2項目を元に戻す処理](docs/performance.md#patch-and-rollback)の割り当ては、ウォームアップ後に **0 B** でした。
+- **変換に失敗した項目が分かります。** [`TryMap`](docs/mapping.md#handle-invalid-input) はエラーのパスとコードを返します。[性能表](#net-10-と-net-11-のオブジェクトマッパー比較)には、変換成功時もエラーが1件ある場合も **0 B** だった例と、構造体を `Bitwise` で一括コピーした結果を載せています。
 
 ## NuGet からインストールする
 
 パッケージには `net10.0` と `net11.0` の DLL がそれぞれ入っています。C# 14 以降を使い、プロファイルを定義するプロジェクトに追加します。
 
 ```sh
-dotnet add package ZenMapper --version 0.1.0
+dotnet add package ZenMapper --version 0.2.0
 ```
 
 [ZenMapper](src/ZenMapper/README.md) にはソースジェネレーター、診断、コード修正が含まれます。ドメイン層で契約型だけを使う場合は、外部依存のない [ZenMapper.Abstractions](src/ZenMapper.Abstractions/README.md) を参照できます。
@@ -46,11 +48,14 @@ public sealed class Orders : Profile
 `Shop` 名前空間に `OrdersMaps` と `AppZenMapper` が生成されます。`Program.cs` から次のように呼び出せます。
 
 ```csharp
+using System.Linq;
 using Shop;
 using ZenMapper;
 
 var order = new Order(7, 12.50m, 3, null);
 var dto = OrdersMaps.MapToOrderDto(order);
+Order[] orders = [order];
+var batch = orders.Select(OrdersMaps.MapToOrderDto).ToArray();
 OrdersMaps.MapIntoOrderDto(order with { Quantity = 4 }, dto);
 
 IMapper mapper = AppZenMapper.Default;
@@ -61,6 +66,8 @@ var query = mapper.ProjectTo<Order, OrderDto>(new[] { order }.AsQueryable());
 更新後の `dto.Total` は 50、`other.Coupon` は `"NONE"` です。
 
 DI を使う場合はプロファイルの名前空間をインポートし、`services.AddZenMapper()` を呼びます。サービスに依存しないマッパーはシングルトンです。リゾルバーを使う構成ではスコープごとにマッパーを作成し、コンストラクターにリゾルバーを渡します。
+
+`dotnet build --no-incremental -p:ZenMapperEmitPlan=true` を実行し、`obj/ZenMapperPlan.md` を開くと、項目ごとの変換式、null の扱い、コピー方法、利用できる操作を確認できます。[機密項目の扱い](docs/mapping.md#review-what-gets-copied)も確認してください。
 
 ## 目的に応じて呼び出し方を選ぶ
 
@@ -75,14 +82,20 @@ DI を使う場合はプロファイルの名前空間をインポートし、`s
 
 null やコンストラクターの扱い、参照の共有、ZMAP 診断の解決方法は[マッピング規則](docs/mapping.md)を参照してください。
 
+## 対応範囲と対象外の機能
+
+変換する型の組み合わせを `CreateMap<S, D>()` で宣言し、メンバーを型付きの式で指定します。実行時の型登録やリフレクションによる自動変換、文字列を使うメンバー指定には対応していません。参照の同一性を追跡する辞書や、呼び出しごとに任意の値を渡す辞書も持ちません。
+
+同じ型の組み合わせを複数のプロファイルで使う場合は、プロファイル名を含む静的メソッドを呼ぶか、[構成を分けます](docs/mapping.md#isolate-configurations)。0.1.0 から移行する場合は、**変換コードを生成するプロジェクトを再ビルドしてください**。型を指定する呼び出しとストリームの変換では、登録した変換先の型と一致する必要があります。
+
 ## 連携パッケージを選ぶ
 
 `ZenMapper` は単独で使えます。必要な機能に合わせて片方だけ追加することも、両方を同じアプリで使うこともできます。
 
 | 追加するパッケージ | 用途 |
 | --- | --- |
-| [ZenMapper.ZenValidation](src/ZenMapper.ZenValidation/README.md) と ZenValidation 0.2.0 | 変更した項目と関連するルールを再検証し、失敗したら値を元に戻します。 |
-| [ZenMapper.Zendiator](src/ZenMapper.Zendiator/README.md) と Zendiator 2.1.0 | 応答や非同期ストリームを変換します。型付きの変換エラーや、変更に応じた通知も扱えます。 |
+| [ZenMapper.ZenValidation](src/ZenMapper.ZenValidation/README.md) と ZenValidation 0.3.0 | 変更した項目と関連するルールを再検証し、失敗したら値を元に戻します。 |
+| [ZenMapper.Zendiator](src/ZenMapper.Zendiator/README.md) と Zendiator 2.2.0 | 応答や非同期ストリームを変換します。型付きの変換エラーや、変更に応じた通知も扱えます。 |
 
 登録方法と併用例は[連携ガイド](docs/integrations.md)を参照してください。
 
@@ -101,7 +114,7 @@ ZenMapper で明細 1,000 件を新しいリストに変換した平均時間は
 - 複数のコンストラクターがある可変 DTO では `ConstructUsing` で引数なしのものを選びました。
 - 注文 DTO の直接変換（M01 と M14）は別に測定しました。M01 は定常時の平均です。M14 は 16 個のプロセスで初回の変換を 1 回ずつ測定した平均で、プロセスの起動時間は含みません。
 
-M08 と M09 の「＋検証」の行は ZenValidation 0.1.0 で測定しました。[連携ガイド](docs/integrations.md#validate-an-invoice)では `ZenMapper.ZenValidation` と一緒に ZenValidation 0.2.0 をインストールします。
+M08 と M09 の「＋検証」の行は ZenValidation 0.1.0 で測定しました。[連携ガイド](docs/integrations.md#validate-an-invoice)では `ZenMapper.ZenValidation` と一緒に ZenValidation 0.3.0 をインストールします。
 
 ### .NET 10
 

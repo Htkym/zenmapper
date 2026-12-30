@@ -3,7 +3,7 @@
 ZenMapper is a compile-time object mapper for .NET 10 and .NET 11. A Roslyn source generator turns AutoMapper-style `Profile` and `CreateMap` rules into typed DTO mappings. The package includes diagnostics, migration code fixes and Native AOT support.
 
 ```sh
-dotnet add package ZenMapper --version 0.1.0
+dotnet add package ZenMapper --version 0.2.0
 ```
 
 Use C# 14 or later. NuGet selects the `net10.0` or `net11.0` assembly. Declare your profile in the project that uses the generated methods.
@@ -30,9 +30,13 @@ public sealed class Orders : Profile
 
 The example prints `15`. For typed dispatch, use `AppZenMapper.Default.Map<Order, OrderDto>(order)`. Use `ProjectTo<Order, OrderDto>` with a LINQ query when your EF Core provider can translate the mapping.
 
+Mark sensitive source properties with `[MapSensitive]`. An implicit copy produces `ZMAP0011`. Use `Ignore` or explicitly select the permitted value with `MapFrom`. Run `dotnet build --no-incremental -p:ZenMapperEmitPlan=true` to review `obj/ZenMapperPlan.md`.
+
 Use `EnablePatch()` for partial updates that distinguish missing values from explicit nulls and `EnableTryMap()` for conversions that return errors. For mutable destinations, `MapIntoD` updates an existing instance.
 
-ZenMapper works independently. Add `ZenMapper.ZenValidation` for ZenValidation 0.2.0 or `ZenMapper.Zendiator` for Zendiator 2.1.0. Both adapters can run together.
+For in-memory collections, pass `OrdersMaps.MapToOrderDto` to `Select` as a method group. When upgrading from 0.1.0, rebuild generated maps and use the exact registered type pair for typed dispatch.
+
+ZenMapper works independently. Add `ZenMapper.ZenValidation` for ZenValidation 0.3.0 or `ZenMapper.Zendiator` for Zendiator 2.2.0. Both adapters can run together.
 
 [Mapping and diagnostic guide](https://github.com/Htkym/zenmapper/blob/main/docs/mapping.md) · [Migrate from AutoMapper](https://github.com/Htkym/zenmapper/blob/main/docs/migration.md) · [Validation and async streams](https://github.com/Htkym/zenmapper/blob/main/docs/integrations.md) · [日本語](https://github.com/Htkym/zenmapper/blob/main/README.ja.md)
 
@@ -47,7 +51,7 @@ Each cell shows **mean time / managed bytes allocated** per operation. Lists inc
 - The profile selects a parameterless constructor with `ConstructUsing` for mutable DTOs with multiple constructors.
 - The direct order DTO tests ran separately. M01 measures repeated calls. M14 averages one call in each of 16 fresh processes, excluding process startup.
 
-The M08 and M09 rows marked `+ validation` used ZenValidation 0.1.0. For new projects, [install ZenValidation 0.2.0](https://github.com/Htkym/zenmapper/blob/main/docs/integrations.md#validate-an-invoice) alongside `ZenMapper.ZenValidation`.
+The M08 and M09 rows marked `+ validation` used ZenValidation 0.1.0. For new projects, [install ZenValidation 0.3.0](https://github.com/Htkym/zenmapper/blob/main/docs/integrations.md#validate-an-invoice) alongside `ZenMapper.ZenValidation`.
 
 ### .NET 10
 
