@@ -6,7 +6,7 @@ using ZenMapper.SourceGenerator;
 
 namespace ZenMapper.Generator.Tests;
 
-public sealed class Generation
+public sealed partial class Generation
 {
     private static readonly MetadataReference[] References = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
         .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path)).ToArray();
@@ -243,7 +243,15 @@ public sealed class Generation
         var source = Compile("""
             public record Input(int X);
             public record Result(int X);
-            public class A : Profile { public A() => CreateMap<Input, Result>().EnableProjection(); }
+            public record AInput(int X);
+            public class A : Profile
+            {
+                public A()
+                {
+                    CreateMap<Input, Result>().EnableProjection();
+                    CreateMap<AInput, Result>().EnableProjection();
+                }
+            }
             public class B : Profile { public B() => CreateMap<Input, Result>().ForMember(d => d.X, o => o.MapFrom(s => -s.X)).EnableProjection(); }
             [ZenMapperComposition(typeof(A))] public sealed partial class First;
             [ZenMapperComposition(typeof(B))] public sealed partial class Second;

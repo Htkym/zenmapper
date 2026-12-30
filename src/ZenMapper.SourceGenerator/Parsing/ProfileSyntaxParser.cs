@@ -118,7 +118,9 @@ internal sealed partial class ProfileSyntaxParser(SemanticModel model)
             if (call.Expression is not MemberAccessExpressionSyntax ma) break;
             current = ma.Expression;
         }
-        bool projecting = chain.Any(c => c.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "EnableProjection" });
+        static bool Projects(InvocationExpressionSyntax c) => c.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "EnableProjection" };
+        var reverse = chain.FirstOrDefault(c => c.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "ReverseMap" });
+        bool projecting = chain.TakeWhile(c => c != reverse).Any(Projects);
         try
         {
             if (chain.Count == 0) throw new Unsupported("Expected CreateMap<TSource, TDestination>().");
@@ -195,6 +197,7 @@ internal sealed partial class ProfileSyntaxParser(SemanticModel model)
                         forward = Bind(d, Site.Of(((MemberAccessExpressionSyntax)step.Expression).Expression), null);
                         maps.Add(forward);
                         seen.Clear();
+                        projecting = chain.SkipWhile(c => c != reverse).Any(Projects);
                         d = new(dst, src, site) { Reverse = true };
                         break;
                     default: throw new Unsupported($"Unsupported configuration '{method.Name}'.");
@@ -204,7 +207,8 @@ internal sealed partial class ProfileSyntaxParser(SemanticModel model)
         }
         catch (Unsupported ex)
         {
-            issues.Add(new(projecting ? 7 : 2, site, ex.Message));
+            issues.Add(new(projecting ? 7 : 2, ex.MissingTryMap ?? site, ex.Message,
+                MissingTryMap: !projecting && ex.MissingTryMap != null));
         }
     }
 
@@ -255,7 +259,9 @@ internal sealed partial class ProfileSyntaxParser(SemanticModel model)
                     break;
                 case "NullSubstitute":
                     var constant = model.GetConstantValue(Arg(op));
-                    if (constant.HasValue) rule.Substitute = constant.Value == null ? "null" : SymbolDisplay.FormatPrimitive(constant.Value, true, false);
+                    if (constant is { HasValue: true, Value: not null } && model.GetTypeInfo(Arg(op)).Type is { TypeKind: TypeKind.Enum } type)
+                        rule.Substitute = $"({type.Full()}){SymbolDisplay.FormatPrimitive(constant.Value, true, false)}";
+                    else if (constant.HasValue) rule.Substitute = constant.Value == null ? "null" : SymbolDisplay.FormatPrimitive(constant.Value, true, false);
                     else if (model.GetSymbolInfo(Arg(op)).Symbol is IFieldSymbol { IsStatic: true, IsReadOnly: true } f)
                         rule.Substitute = f.ContainingType.Full() + "." + f.Name.Id();
                     else throw new Unsupported("Use a constant or static readonly fallback.");

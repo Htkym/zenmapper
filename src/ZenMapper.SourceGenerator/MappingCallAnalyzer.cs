@@ -41,11 +41,31 @@ public sealed class MappingCallAnalyzer : DiagnosticAnalyzer
                     "ProjectTo" => "ITypedProjector",
                     _ => "ITypedMapper"
                 };
-                if (types.Any(t => t.Interfaces.Any(i => i.Name == expected && i.Arity == 2 && i.Space() == "ZenMapper" &&
+                bool Supports(INamedTypeSymbol type, string name) => type.Interfaces.Any(i =>
+                    i.Name == name && i.Arity == 2 && i.Space() == "ZenMapper" &&
                     SymbolEqualityComparer.Default.Equals(i.TypeArguments[0], method.TypeArguments[0]) &&
-                    SymbolEqualityComparer.Default.Equals(i.TypeArguments[1], method.TypeArguments[1])))) return;
+                    SymbolEqualityComparer.Default.Equals(i.TypeArguments[1], method.TypeArguments[1]));
+                if (types.Any(t => Supports(t, expected))) return;
                 var id = expected is "ITypedUpdater" or "ITypedPatcher" ? 8 : expected == "ITypedProjector" ? 7 : 3;
-                ctx.ReportDiagnostic(Diagnostic.Create(Diagnostics.Get(id), call.Syntax.GetLocation(),
+                var option = method.Name switch
+                {
+                    "ProjectTo" => "EnableProjection",
+                    "Patch" => "EnablePatch",
+                    "TryMap" => "EnableTryMap",
+                    _ => null
+                };
+                ImmutableDictionary<string, string?>? properties = null;
+                if (option != null)
+                {
+                    var candidates = types.Where(t => Supports(t, "ITypedMapper")).Take(2).ToArray();
+                    if (candidates.Length == 1 && SymbolEqualityComparer.Default.Equals(candidates[0].ContainingAssembly, ctx.Compilation.Assembly) &&
+                        (method.Name != "Patch" || Supports(candidates[0], "ITypedUpdater")) &&
+                        ctx.Compilation.GetTypeByMetadataName($"ZenMapper.{expected}`2") is { } route)
+                        properties = ImmutableDictionary<string, string?>.Empty.Add("Enable", option)
+                            .Add("Mapper", candidates[0].ToDisplayString())
+                            .Add("Route", route.Construct(method.TypeArguments.ToArray()).Full());
+                }
+                ctx.ReportDiagnostic(Diagnostic.Create(Diagnostics.Get(id), call.Syntax.GetLocation(), properties,
                     $"No {method.Name} route from '{method.TypeArguments[0]}' to '{method.TypeArguments[1]}' in the selected composition."));
             }, OperationKind.Invocation);
         });

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -36,11 +37,14 @@ internal sealed class Route(ProfilePlan owner, TypeMapPlanModel map)
     public TypeMapPlanModel Map = map;
     public readonly Dictionary<Pair, Route> Dependencies = [];
     public readonly List<string> Services = [];
-    public bool QualifyProjector;
+    public string? ProjectorAlias;
     public bool HasFailures;
+    public bool HasEnumSwitch = map.Enum?.Arms != null;
     public bool NestedFailure(MemberBindingPlan binding) => binding.Nested != null && Dependencies[binding.Nested].HasFailures;
     public string Prefix => Owner.FullName + "Maps.";
-    public string Name => Map.TargetName;
+    public string Name { get; set; } = map.TargetName;
+    public string? PairAlias;
+    public string PairName => PairAlias ?? Map.SourceName + "To" + Name;
     public string Parameters => string.Concat(Services.Select((type, i) => $", {type} service{i}"));
     public string Arguments => string.Concat(Services.Select((_, i) => $", service{i}"));
     public string Service(string type) => "service" + Services.IndexOf(type);
@@ -91,8 +95,7 @@ internal sealed class MappingGraph
                 if (route.Dependencies.Values.Any(r => !group.Routes.Contains(r)))
                     issues.Add(new(3, route.Map.Site, $"Register all nested maps in '{group.Config.Name}'."));
         if (HasErrors()) return new(default, issues.ToArray());
-        foreach (var group in routes.Where(r => r.Map.Projection).GroupBy(r => (r.Owner.Namespace, r.Map.SourceName, r.Map.TargetName)))
-            if (group.Count() > 1) foreach (var r in group) r.QualifyProjector = true;
+        AssignNames(routes);
         foreach (var profile in profiles)
         {
             var owned = routes.Where(r => r.Owner == profile).ToArray();
@@ -114,6 +117,49 @@ internal sealed class MappingGraph
     }
 
     private bool HasErrors() => issues.Any(i => Diagnostics.Get(i.Number).DefaultSeverity == DiagnosticSeverity.Error);
+
+    private static void AssignNames(Route[] routes)
+    {
+        foreach (var scope in routes.GroupBy(r => r.Owner.Namespace))
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            void Reserve(string name)
+            {
+                names.Add(name);
+                names.Add(name + "List");
+                names.Add(name + "Array");
+                if (name.EndsWith("List", StringComparison.Ordinal)) names.Add(name.Substring(0, name.Length - 4));
+                if (name.EndsWith("Array", StringComparison.Ordinal)) names.Add(name.Substring(0, name.Length - 5));
+            }
+            foreach (var route in scope) Reserve(route.Name);
+            foreach (var group in scope.GroupBy(r => r.Map.TargetName).OrderBy(g => g.Key, StringComparer.Ordinal))
+            {
+                var targets = group.GroupBy(r => r.Map.Target).ToArray();
+                if (targets.Length == 1) continue;
+                var duplicateSignature = group.GroupBy(r => (r.Owner.FullName, r.Map.Source)).Any(g => g.Count() > 1);
+                if (!duplicateSignature && targets.Count(t => t.Any(r => r.Map.Patch)) < 2) continue;
+                foreach (var target in targets.OrderBy(g => g.Key, StringComparer.Ordinal))
+                {
+                    var name = Code.UniqueName(target.Key, names);
+                    Reserve(name);
+                    foreach (var route in target) route.Name = name;
+                }
+            }
+            foreach (var profile in scope.GroupBy(r => r.Owner.FullName))
+            {
+                var pairs = profile.GroupBy(r => r.PairName).ToArray();
+                var reserved = new HashSet<string>(pairs.Select(g => g.Key), StringComparer.Ordinal);
+                foreach (var group in pairs.Where(g => g.Count() > 1).OrderBy(g => g.Key, StringComparer.Ordinal))
+                    foreach (var route in group.OrderBy(r => r.Map.Source, StringComparer.Ordinal).ThenBy(r => r.Map.Target, StringComparer.Ordinal))
+                        route.PairAlias = Code.UniqueName(route.Map.Source + "To" + route.Name, reserved);
+            }
+            var projectors = scope.Where(r => r.Map.Projection).GroupBy(r => r.PairName).ToArray();
+            var types = new HashSet<string>(projectors.Select(g => g.Key), StringComparer.Ordinal);
+            foreach (var group in projectors.Where(g => g.Count() > 1).OrderBy(g => g.Key, StringComparer.Ordinal))
+                foreach (var route in group.OrderBy(r => r.Owner.Name, StringComparer.Ordinal))
+                    route.ProjectorAlias = Code.UniqueName(route.Owner.Name + route.PairName, types);
+        }
+    }
 
     private void Resolve(Route route, Route[] scope)
     {
@@ -137,6 +183,11 @@ internal sealed class MappingGraph
             }
             return route.Dependencies[key] = matches[0];
         }
+        MemberBindingPlan ResolveRegistration(MemberBindingPlan b) =>
+            b.Registered is { } option && scope.Any(r => r.Map.Pair == option.Pair && !r.Map.Synthetic && r.Map.Enum == null)
+                ? b with { Kind = option.Kind, Nested = option.Pair, Enum = null, ErrorCode = null }
+                : b;
+
         if (m.Base != null && Find(m.Base) is { } parent)
         {
             if (parent.Map.Base != null) Resolve(parent, scope);
@@ -144,18 +195,27 @@ internal sealed class MappingGraph
             var merged = m.Bindings.AsImmutableArray().Select(b =>
             {
                 if (b.Explicit || !inherited.TryGetValue(b.Name, out var rule)) return b;
-                if (m.Projection && !parent.Map.Projection && rule.Kind == BindingKind.Custom)
+                rule = ResolveRegistration(rule);
+                if (m.Projection && !parent.Map.Projection && rule.Kind is BindingKind.Custom or BindingKind.Enum)
                     issues.Add(new(7, m.Site, $"Enable projection on the base map to inherit '{b.Name}'."));
+                if (m.TryMap && rule.Enum?.Arms != null && rule.ErrorCode == null)
+                    issues.Add(new(2, m.Site, $"Enable TryMap on the base map to inherit '{b.Name}'."));
                 if (!m.TryMap && rule.ErrorCode != null)
                     issues.Add(new(2, m.Site, $"Enable TryMap on the derived map to inherit '{b.Name}'."));
                 return rule with { Bit = b.Bit, Argument = b.Argument, Writable = b.Writable, InitOnly = b.InitOnly, Required = b.Required };
             }).ToArray();
             route.Map = m = m with { Bindings = merged };
         }
+        if (m.Bindings.AsImmutableArray().Any(b => b.Registered != null))
+        {
+            var bindings = m.Bindings.AsImmutableArray().Select(ResolveRegistration).ToArray();
+            route.Map = m = m with { Bindings = bindings };
+        }
         foreach (var b in m.Bindings)
         {
+            if (b.Enum?.Arms != null) route.HasEnumSwitch = true;
             if (m.Projection && (b.Condition != null || b.Precondition != null || b.Service != null || b.ErrorCode != null ||
-                b.PatchType != null || b.Kind == BindingKind.CopyCollection || b.Argument >= 0 && b.Required))
+                b.PatchType != null || b.Enum?.Arms != null || b.Kind == BindingKind.CopyCollection || b.Argument >= 0 && b.Required))
                 issues.Add(new(7, m.Site, $"'{b.Name}' cannot be projected with the same semantics."));
             if (b.Kind == BindingKind.Missing)
             {
@@ -167,7 +227,8 @@ internal sealed class MappingGraph
             if (b.Nested != null && Find(b.Nested) is { } child)
             {
                 Resolve(child, scope);
-                if (child.HasFailures)
+                route.HasEnumSwitch |= child.HasEnumSwitch;
+                if (child.HasFailures || m.TryMap && child.HasEnumSwitch)
                 {
                     route.HasFailures = true;
                     if (m.TryMap && (b.Kind != BindingKind.Nested || !child.Map.TryMap || b.PatchType != null ||
@@ -187,6 +248,7 @@ internal sealed class MappingGraph
             if (Find(key) is not { } child) continue;
             Resolve(child, scope);
             route.HasFailures |= child.HasFailures;
+            route.HasEnumSwitch |= child.HasEnumSwitch;
         }
         if (m.Converter != null) AddService(m.Converter);
         if (m.TryConverter != null)

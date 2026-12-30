@@ -23,7 +23,13 @@ internal static class PlanMarkdownEmitter
             if (m.TryMap) paths.Add("TryMap");
             if (m.Projection) paths.Add("ProjectTo");
             text.AppendLine();
-            text.AppendLine($"## {route.Owner.Name} · {m.Source} → {m.Target}");
+            text.Append($"## {route.Owner.Name} · {m.Source} → {m.Target}");
+            if (route.Name != m.TargetName || route.PairAlias != null)
+            {
+                var projection = m.Projection ? $" · `{route.Owner.Name}Maps.{route.PairName}Projection`" : "";
+                text.Append($" · `{route.Owner.Name}Maps.MapTo{route.Name}`{projection}");
+            }
+            text.AppendLine();
             text.AppendLine();
             text.AppendLine("| Target Member | Bit | Kind | Source Expression | Null / Fallback | Copy | Paths |");
             text.AppendLine("| --- | ---: | --- | --- | --- | --- | --- |");

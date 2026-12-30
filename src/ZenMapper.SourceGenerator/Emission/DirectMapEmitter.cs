@@ -84,7 +84,7 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
             code.Line(DestinationGuard);
             if (map.TryMap) Preflight(null);
             if (map.Before != null) code.Line(map.Before + ";");
-            foreach (var b in members) Assign(b);
+            foreach (var b in PrepareUpdates()) Assign(b);
             if (map.After != null) code.Line(map.After + ";");
             code.Close();
         }
@@ -96,11 +96,23 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
         var name = prefix + route.Name + generics;
         var signature = $"{route.Visibility} static {result} {name}";
         var inputs = $"{map.Source} source{parameters}{route.Parameters}";
+        var operation = prefix switch
+        {
+            "MapTo" => "Maps the source",
+            "MapInto" => "Updates the existing destination",
+            "TryMapTo" => "Checks conversions before constructing the result",
+            "TryPatch" => "Checks conversions before applying changes and skips omitted fields",
+            _ when generics.Length > 0 => "Skips omitted fields and restores changes if the guard rejects them",
+            _ => "Applies changed values and skips omitted fields"
+        };
+        var summary = $"{operation} using the rules in {route.Owner.Name}.";
         if (!map.ValueSource)
         {
+            code.Summary(summary);
             code.Line(Code.Inline);
             code.Line($"{signature}(in {inputs}){constraint} => {name}(source{arguments}{route.Arguments});");
         }
+        code.Summary(summary);
         if (implementation != null) code.Line(implementation);
         code.Open($"{signature}({(map.ValueSource ? "in " : "")}{inputs}){constraint}");
         CheckSource();
@@ -143,6 +155,45 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
         foreach (var b in setters) Assign(b);
         if (map.After != null) code.Line(map.After + ";");
         code.Line(fallible ? "return new(destination);" : "return destination;");
+    }
+
+    private MemberBindingPlan[] PrepareUpdates()
+    {
+        if (!route.HasEnumSwitch) return members;
+        return members.Select(b =>
+        {
+            if (b.ErrorCode != null || map.TryMap && route.NestedFailure(b) ||
+                b.Enum?.Arms == null && (b.Nested == null || !route.Dependencies[b.Nested].HasEnumSwitch)) return b;
+            string? field = null;
+            string? enabled = null;
+            if (b.PatchType != null)
+            {
+                field = $"field{b.Bit}";
+                var input = b.Precondition == null ? b.Expression : $"({b.Precondition}) ? ({b.Expression}) : default";
+                code.Line($"var {field} = {input};");
+                enabled = $"enabled{b.Bit}";
+                code.Line($"bool {enabled} = {field}.IsSpecified;");
+            }
+            else if (b.Precondition != null)
+            {
+                enabled = $"enabled{b.Bit}";
+                code.Line($"bool {enabled} = {b.Precondition};");
+            }
+            var candidate = Value(b, field);
+            if (enabled != null) candidate = $"{enabled} ? {candidate} : default!";
+            code.Line($"{Type(b)} converted{b.Bit} = {candidate};");
+            return b with
+            {
+                Kind = BindingKind.Direct,
+                Expression = $"converted{b.Bit}",
+                Precondition = enabled,
+                PatchType = null,
+                Enum = null,
+                Nested = null,
+                Fallback = null,
+                SourceNullable = false
+            };
+        }).ToArray();
     }
 
     private void Assign(MemberBindingPlan b, bool patch = false, bool guarded = false)
@@ -193,20 +244,27 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
         if (map.TryMap && route.NestedFailure(b)) return "nestedValue" + b.Bit;
         if (b.Kind == BindingKind.Numeric && b.SourceNullable)
             return $"(numeric{b.Bit}.HasValue ? parsed{b.Bit} : {b.Fallback ?? $"default({b.Type})"})";
-        if (b.ErrorCode != null) return "parsed" + b.Bit + (b.ValueType ? "" : "!");
+        if (b.ErrorCode != null && b.Enum == null) return "parsed" + b.Bit + (b.ValueType ? "" : "!");
         var expr = b.Expression;
         if (b.Service != null) expr = route.Service(b.Service) + ".Resolve(in source, destination)";
         if (b.PatchType != null)
         {
             var patch = field ?? $"({expr})";
-            if (b.ValueType && (b.Nullable || b.Fallback != null))
+            if (b.ValueType && (b.Nullable || b.Fallback != null || b.Enum != null || b.Nested != null))
             {
                 var value = field ?? $"patch{b.Bit}";
                 var test = field == null ? $"({patch} is var {value} && {value}.HasNonNullValue)" : $"{value}.HasNonNullValue";
-                return $"({test} ? {value}.GetValueOrDefault() : {b.Fallback ?? $"default({b.Type})"})";
+                var nullableValue = b.SourceNullable && (b.Enum != null || b.Nested != null && route.Dependencies[b.Nested].Map.ValueSource);
+                var present = value + ".GetValueOrDefault()" + (nullableValue ? ".GetValueOrDefault()" : "");
+                if (b.Nested != null || b.Enum != null)
+                    present = Value(b with { Expression = present, PatchType = null, SourceNullable = false });
+                return $"({test} ? {present} : {b.Fallback ?? $"default({b.Type})"})";
             }
             expr = patch + ".GetValueOrDefault()";
         }
+        if (b.Enum != null)
+            expr = b.ErrorCode == null ? b.Enum.Apply(expr, b.SourceNullable) :
+                b.SourceNullable ? $"parsed{b.Bit}" : $"parsed{b.Bit}.GetValueOrDefault()";
         if (b.Kind == BindingKind.CopyCollection) expr = $"({expr}){(b.SourceNullable ? "?" : "")}.{b.Parse}()";
         if (b.Nested is { } key)
         {
@@ -220,9 +278,11 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
                 BindingKind.Array => $"{method}Array({source}{arguments})",
                 BindingKind.Dictionary => $"{source}.ToDictionary(static pair => pair.Key, pair => {method}(pair.Value{arguments}))",
                 BindingKind.Enumerable => $"{source}.Select(item => {method}(item{arguments})).ToList()",
+                BindingKind.EnumerableToArray => $"{source}.Select(item => {method}(item{arguments})).ToArray()",
                 _ => $"{method}({source}{arguments})"
             };
-            expr = b.SourceNullable ? $"(({expr}) is {{ }} {source} ? {mapped} : default)" : mapped;
+            var empty = b.ValueType ? $"default({b.Underlying}?)" : "default";
+            expr = b.SourceNullable ? $"(({expr}) is {{ }} {source} ? {mapped} : {empty})" : mapped;
         }
         if (b.Fallback != null && (b.SourceNullable || !b.ValueType)) expr = $"(({expr}) ?? {b.Fallback})";
         else if (!b.Nullable && b.SourceNullable && b.ValueType) expr = $"(({expr}) ?? default)";
@@ -237,6 +297,7 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
         var access = route.Visibility;
         var suffix = route.Parameters;
         var call = $"MapTo{route.Name}(items[i]{route.Arguments})";
+        code.Summary($"Maps the input list in order using {route.Owner.Name}.");
         code.Line(Code.Inline);
         code.Open($"{access} static List<{t}> MapTo{route.Name}List(List<{s}> source{suffix})");
         code.Line(SourceGuard);
@@ -265,12 +326,14 @@ internal sealed partial class DirectMapEmitter(Code code, Route route)
         else code.Line($"for (int i = 0; i < items.Length; i++) result.Add({call});");
         code.Line("return result;");
         code.Close();
+        code.Summary($"Maps the input into a new array using {route.Owner.Name}.");
         code.Open($"{access} static {t}[] MapTo{route.Name}Array({s}[] source{suffix})");
         code.Line(SourceGuard);
         code.Line(map.Strategy == MappingStrategy.Bitwise ? $"var result = GC.AllocateUninitializedArray<{t}>(source.Length);" : $"var result = new {t}[source.Length];");
-        code.Line($"MapIntoSpan(source, result{route.Arguments});");
+        code.Line($"MapIntoSpan((ReadOnlySpan<{s}>)source, (Span<{t}>)result{route.Arguments});");
         code.Line("return result;");
         code.Close();
+        code.Summary($"Maps into the supplied destination span using {route.Owner.Name}.");
         code.Line(Code.Inline);
         code.Open($"{access} static void MapIntoSpan(ReadOnlySpan<{s}> source, Span<{t}> destination{suffix})");
         code.Line("if (destination.Length < source.Length) throw new ArgumentException(\"Destination span is shorter than source span.\", nameof(destination));");

@@ -57,6 +57,52 @@ public sealed class CodeFixTests
     }
 
     [Fact]
+    public async Task MigrateHooksInheritanceFactoriesAndConditionsWithoutAutoMapper()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = CreateDocument(workspace, """
+            using AutoMapper;
+            public class Item { public int Id { get; set; } }
+            public class Extra : Item { }
+            public class Dto { public int Number { get; set; } }
+            public class ExtraDto : Dto { }
+            public record Receipt(int Number);
+            public record Key(int Value);
+            public class Orders : Profile
+            {
+                public Orders()
+                {
+                    CreateMap<Item, Dto>()
+                        .Include<Extra, ExtraDto>()
+                        .ConstructUsing(s => new Dto())
+                        .BeforeMap((s, d) => { d.Number = -1; })
+                        .ForMember(d => d.Number, o =>
+                        {
+                            o.PreCondition(s => s.Id != 0);
+                            o.MapFrom(s => s.Id);
+                            o.Condition(s => s.Id > 0);
+                        })
+                        .AfterMap((s, d) => d.Number++);
+
+                    CreateMap<Item, Receipt>().ForCtorParam(nameof(Receipt.Number), o => o.MapFrom(s => s.Id));
+                    CreateMap<Extra, ExtraDto>().IncludeBase<Item, Dto>();
+                }
+            }
+            public class ExtraOrders : Profile
+            {
+                public ExtraOrders()
+                {
+                    CreateMap<Item, Key>().ConvertUsing(s => new Key(s.Id));
+                }
+            }
+            """);
+        var diagnostics = await Analyze(document);
+        var migrated = await Apply(document, new AutoMapperProfileMigrationCodeFixProvider(), diagnostics, all: true);
+        var project = migrated.Project.WithMetadataReferences(References.Where(r => Path.GetFileName(r.Display) != "AutoMapper.dll"));
+        Assert.Empty(await Analyze(project.GetDocument(document.Id)!, expectMaps: true));
+    }
+
+    [Fact]
     public async Task IgnoreBatchAppendsEachMissingPropertyOnceBeforeReverseMap()
     {
         using var workspace = new AdhocWorkspace();
@@ -165,6 +211,30 @@ public sealed class CodeFixTests
     }
 
     [Fact]
+    public async Task MigrationSkipsProfilesThatStillDependOnTheOriginalBaseClass()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = CreateDocument(workspace, """
+            using AutoMapper;
+            public class Item { public int Id { get; set; } }
+            public class Safe : Profile { public Safe() => CreateMap<Item, Item>(); }
+            public class Review : Profile
+            {
+                public Review() => CreateMap<Item, Item>().AfterMap((s, d) => d.Id++);
+                public string Name => ProfileName;
+            }
+            """);
+        var diagnostics = (await Analyze(document)).OrderBy(d => d.Location.SourceSpan.Start).ToImmutableArray();
+        var provider = new AutoMapperProfileMigrationCodeFixProvider();
+        Assert.Empty(await Actions(document, provider, diagnostics[1]));
+        var migrated = await Apply(document, provider, diagnostics, all: true);
+        var text = (await migrated.GetTextAsync(Token)).ToString();
+        Assert.Contains("Safe : global::ZenMapper.Profile", text);
+        Assert.Contains("Review : Profile", text);
+        Assert.Equal("ZMAP0013", Assert.Single(await Analyze(migrated, expectMaps: true)).Id);
+    }
+
+    [Fact]
     public async Task MixedDocumentKeepsExistingAutoMapperBindings()
     {
         using var workspace = new AdhocWorkspace();
@@ -175,7 +245,7 @@ public sealed class CodeFixTests
             public class Portable : Profile { public Portable() { CreateMap<Item, Item>(); } }
             public class Manual : Profile
             {
-                public Manual() { CreateMap<Item, Item>().AfterMap((source, target) => target.Id++); }
+                public Manual() { CreateMap<Item, Item>().AfterMap((source, target, context) => target.Id++); }
             }
             """);
         var diagnostics = await Analyze(document);
@@ -212,6 +282,9 @@ public sealed class CodeFixTests
     [InlineData("o => o.NullSubstitute(42)")]
     [InlineData("o => o.MapFrom(\"Name\")")]
     [InlineData("o => o.MapFrom((source, destination) => source.Name)")]
+    [InlineData("o => o.PreCondition((AutoMapper.ResolutionContext ctx) => ctx.Items.Count != 0)")]
+    [InlineData("o => o.Condition((s, d) => s.Name != d.Name)")]
+    [InlineData("o => o.Condition(s => { return s.Name != null; })")]
     public async Task IncompatibleOptionsStayManual(string options)
     {
         using var workspace = new AdhocWorkspace();
@@ -225,6 +298,99 @@ public sealed class CodeFixTests
         var diagnostic = Assert.Single(await Analyze(document));
         Assert.Equal("ZMAP0013", diagnostic.Id);
         Assert.Empty(await Actions(document, new AutoMapperProfileMigrationCodeFixProvider(), diagnostic));
+    }
+
+    [Fact]
+    public async Task IncompatibleChainStepsAndCapturedFactoriesStayManual()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = CreateDocument(workspace, """
+            using AutoMapper;
+            public class Item { public int Id { get; set; } }
+            public class Child : Item { }
+            public class A : Profile { public A() => CreateMap<Item, Item>().Include(typeof(Child), typeof(Child)); }
+            public class B : Profile { public B() => CreateMap<Item, Item>().ConstructUsing((s, ctx) => new Item()); }
+            public class C : Profile { public C() => CreateMap<Item, Item>().ConvertUsing((s, d) => s); }
+            public class D : Profile { public D() => CreateMap<Item, Item>().ForCtorParam("Id", o => o.MapFrom("Id")); }
+            public class E : Profile { public E() => CreateMap<Item, Item>().ReverseMap().AfterMap((s, d) => d.Id++); }
+            public class F : Profile
+            {
+                private readonly Item existing = new();
+                public F() => CreateMap<Item, Item>().ConstructUsing(s => existing);
+            }
+            public class G : Profile { public G() => CreateMap<Item, Item>().BeforeMap((s, d) => { if (s.Id == 0) return; }); }
+            public class H : Profile { public H() => CreateMap<Item, Item>().ForCtorParam("Absent", o => o.MapFrom(s => s.Id)); }
+            """);
+        var diagnostics = await Analyze(document);
+        Assert.Equal(8, diagnostics.Length);
+        foreach (var diagnostic in diagnostics)
+        {
+            Assert.Equal("ZMAP0013", diagnostic.Id);
+            Assert.Empty(await Actions(document, new AutoMapperProfileMigrationCodeFixProvider(), diagnostic));
+        }
+    }
+
+    [Fact]
+    public async Task MigrationChecksGeneratedCodeAccessibility()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = CreateDocument(workspace, """
+            using AutoMapper;
+            public class Item { public int Id { get; set; } }
+            public class Dto { public int Id { get; set; } }
+            public class Orders : Profile
+            {
+                private static void Finish(Item s, Dto d) => d.Id = s.Id;
+                public Orders() => CreateMap<Item, Dto>().AfterMap((s, d) => Finish(s, d));
+            }
+            public class Nested : Profile
+            {
+                private static class Factory { public static Dto Create() => new(); }
+                public Nested() => CreateMap<Item, Dto>().ConstructUsing(s => Factory.Create());
+            }
+            public class HiddenType : Profile
+            {
+                private class Input : Item { }
+                public HiddenType() => CreateMap<Input, Dto>();
+            }
+            public class Rule : Profile
+            {
+                private static int Limit => 42;
+                public Rule() => CreateMap<Item, Dto>().ForMember(d => d.Id, o => o.Condition(s => s.Id < Limit));
+            }
+            public class Fallback : Profile
+            {
+                private static readonly int Missing = 42;
+                public Fallback() => CreateMap<Item, Dto>().ForMember(d => d.Id, o => o.NullSubstitute(Missing));
+            }
+            public class RestrictedRead : Profile
+            {
+                public static int Mask { private get; set; }
+                public RestrictedRead() => CreateMap<Item, Dto>().AfterMap((s, d) => d.Id = Mask);
+            }
+            public class RestrictedWrite : Profile
+            {
+                public static int Counter { get; private set; }
+                public RestrictedWrite() => CreateMap<Item, Dto>().AfterMap((s, d) => Counter++);
+            }
+            public class Shared : Profile
+            {
+                public static int Mask { get; private set; }
+                public static void Start(Item s, Dto d) => d.Id = s.Id;
+                internal static void Finish(Item s, Dto d) => d.Id++;
+                public Shared() => CreateMap<Item, Dto>().BeforeMap((s, d) => Start(s, d))
+                    .AfterMap((s, d) => { Finish(s, d); d.Id += Mask; });
+            }
+            """);
+        var diagnostics = await Analyze(document);
+        var provider = new AutoMapperProfileMigrationCodeFixProvider();
+        var manual = diagnostics.Where(d => d.Properties.ContainsKey("Manual")).ToArray();
+        Assert.Equal(7, manual.Length);
+        foreach (var diagnostic in manual)
+            Assert.Empty(await Actions(document, provider, diagnostic));
+        var migrated = await Apply(document, provider, diagnostics, all: true);
+        Assert.Contains("Shared : global::ZenMapper.Profile", (await migrated.GetTextAsync(Token)).ToString());
+        Assert.Equal(7, (await Analyze(migrated, expectMaps: true)).Length);
     }
 
     [Fact]
@@ -243,6 +409,146 @@ public sealed class CodeFixTests
         var diagnostic = Assert.Single(await Analyze(document));
         Assert.Equal("ZMAP0013", diagnostic.Id);
         Assert.Empty(await Actions(document, new AutoMapperProfileMigrationCodeFixProvider(), diagnostic));
+    }
+
+    [Fact]
+    public async Task EnableTryMapAtTheFailingParseRule()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = WithGenerator(CreateDocument(workspace, """
+            using ZenMapper;
+            public record Item(string Text);
+            public class Dto { public int Id { get; set; } }
+            public class Orders : Profile
+            {
+                public Orders() => CreateMap<Item, Dto>().ForMember(d => d.Id, o => o.TryParseFrom(s => s.Text));
+            }
+            public class Api
+            {
+                public void Run(IMapper mapper, Item source) => mapper.TryMap<Item, Dto>(source);
+            }
+            """));
+        var diagnostic = Assert.Single(await Analyze(document));
+        Assert.Equal("ZMAP0002", diagnostic.Id);
+        var changed = await Apply(document, new EnableMappingCodeFixProvider(), [diagnostic]);
+        Assert.Contains("o.TryParseFrom(s => s.Text)).EnableTryMap();", (await changed.GetTextAsync(Token)).ToString());
+        Assert.Empty(await AnalyzeGenerated(changed));
+    }
+
+    [Theory]
+    [InlineData("CreateMap<Item, Dto>().ForMember(d => d.Id, o => o.TryParseFrom(s => s.Text)).AfterMap((s, d) => d.Id++);")]
+    [InlineData("if (System.Environment.UserInteractive) CreateMap<Item, Dto>();")]
+    public async Task UnsupportedProfilesDoNotSuggestTryMap(string statement)
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = WithGenerator(CreateDocument(workspace, $$"""
+            using ZenMapper;
+            public record Item(string Text);
+            public class Dto { public int Id { get; set; } }
+            public class Orders : Profile { public Orders() { {{statement}} } }
+            """));
+        var diagnostic = Assert.Single(await Analyze(document));
+        Assert.Equal("ZMAP0002", diagnostic.Id);
+        Assert.Empty(await Actions(document, new EnableMappingCodeFixProvider(), diagnostic));
+    }
+
+    [Fact]
+    public async Task EnableProjectionInTheRequestedCompositionAcrossDocuments()
+    {
+        using var workspace = new AdhocWorkspace();
+        var profile = WithGenerator(CreateDocument(workspace, """
+            using ZenMapper;
+            public class Item { public int Id { get; set; } }
+            public class Dto { public int Id { get; set; } }
+            public class First : Profile { public First() => CreateMap<Item, Dto>(); }
+            public class Second : Profile { public Second() => CreateMap<Item, Dto>().ReverseMap(); }
+            [ZenMapperComposition(typeof(First))] public sealed partial class One;
+            [ZenMapperComposition(typeof(Second))] public sealed partial class Two;
+            """));
+        var use = profile.Project.AddDocument("Use.cs", """
+            public class Api
+            {
+                public void Run(System.Linq.IQueryable<Item> source) => Two.Default.ProjectTo<Item, Dto>(source);
+            }
+            """, filePath: "Use.cs");
+        var diagnostic = Assert.Single(await AnalyzeGenerated(use));
+        Assert.Equal("ZMAP0007", diagnostic.Id);
+        var changed = await Apply(use, new EnableMappingCodeFixProvider(), [diagnostic]);
+        var text = (await changed.Project.GetDocument(profile.Id)!.GetTextAsync(Token)).ToString();
+        Assert.Contains("First() => CreateMap<Item, Dto>();", text);
+        Assert.Contains("Second() => CreateMap<Item, Dto>().EnableProjection().ReverseMap();", text);
+        Assert.Empty(await AnalyzeGenerated(changed));
+    }
+
+    [Theory]
+    [InlineData("TryMap", "EnableTryMap", "int", "ZMAP0003", "source")]
+    [InlineData("Patch", "EnablePatch", "PatchValue<int>", "ZMAP0008", "source, destination")]
+    public async Task EnableMissingRouteOnLocalProfile(string operation, string option, string type, string id, string arguments)
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = WithGenerator(CreateDocument(workspace, $$"""
+            using ZenMapper;
+            namespace Demo;
+            public class Item { public {{type}} Id { get; set; } }
+            public class Dto { public int Id { get; set; } }
+            public class P : Profile
+            {
+                public P()
+                {
+                    CreateMap<Item, Dto>().ForMember(d => d.Id, o => o.MapFrom(s => s.Id));
+                }
+            }
+            public class Api
+            {
+                public void Run(IMapper mapper, Item source, Dto destination) =>
+                    mapper.{{operation}}<Item, Dto>({{arguments}});
+            }
+            """));
+        var diagnostic = Assert.Single(await AnalyzeGenerated(document));
+        Assert.Equal(id, diagnostic.Id);
+        var changed = await Apply(document, new EnableMappingCodeFixProvider(), [diagnostic]);
+        Assert.Contains($"o.MapFrom(s => s.Id)).{option}();", (await changed.GetTextAsync(Token)).ToString());
+        Assert.Empty(await AnalyzeGenerated(changed));
+    }
+
+    [Fact]
+    public async Task AmbiguousMissingAndIncompatibleRoutesOfferNoAction()
+    {
+        using var workspace = new AdhocWorkspace();
+        var document = WithGenerator(CreateDocument(workspace, """
+            using ZenMapper;
+            public class Item { public int Id { get; set; } }
+            public class Dto { public int Id { get; set; } }
+            public record Immutable(int Id);
+            public class First : Profile
+            {
+                public First()
+                {
+                    CreateMap<Item, Dto>().AfterMap((s, d) => d.Id++);
+                    CreateMap<Item, Immutable>();
+                }
+            }
+            public class Second : Profile { public Second() => CreateMap<Item, Dto>(); }
+            [ZenMapperComposition(typeof(First))] public sealed partial class One;
+            [ZenMapperComposition(typeof(Second))] public sealed partial class Two;
+            public class Api
+            {
+                public void Run(IMapper mapper, Item source, Dto destination, System.Linq.IQueryable<Item> query)
+                {
+                    mapper.TryMap<Item, Dto>(source);
+                    mapper.Map<Dto, Item>(destination);
+                    mapper.MapInto(source, new Immutable(0));
+                    mapper.Patch(source, new Immutable(0));
+                    One.Default.ProjectTo<Item, Dto>(query);
+                    One.Default.TryMap<Item, Dto>(source);
+                    One.Default.Patch(source, destination);
+                }
+            }
+            """));
+        var diagnostics = await AnalyzeGenerated(document);
+        Assert.Equal(7, diagnostics.Length);
+        foreach (var diagnostic in diagnostics)
+            Assert.Empty(await Actions(document, new EnableMappingCodeFixProvider(), diagnostic));
     }
 
     [Fact]
@@ -305,6 +611,23 @@ public sealed class CodeFixTests
                 nullableContextOptions: NullableContextOptions.Enable))
             .WithMetadataReferences(References)
             .AddDocument("Consumer.cs", SourceText.From(code), filePath: "Consumer.cs");
+
+    private static Document WithGenerator(Document document) => document.Project
+        .AddAnalyzerReference(new AnalyzerFileReference(typeof(ZenMapperIncrementalGenerator).Assembly.Location, new Loader()))
+        .GetDocument(document.Id)!;
+
+    private sealed class Loader : IAnalyzerAssemblyLoader
+    {
+        public void AddDependencyLocation(string fullPath) { }
+        public System.Reflection.Assembly LoadFromPath(string fullPath) => System.Reflection.Assembly.LoadFrom(fullPath);
+    }
+
+    private static async Task<ImmutableArray<Diagnostic>> AnalyzeGenerated(Document document)
+    {
+        var output = (await document.Project.GetCompilationAsync(Token))!;
+        Assert.Empty(output.Emit(Stream.Null, cancellationToken: Token).Diagnostics.Where(d => d.Severity >= DiagnosticSeverity.Warning));
+        return await output.WithAnalyzers([new MappingCallAnalyzer()]).GetAnalyzerDiagnosticsAsync(Token);
+    }
 
     private static async Task<ImmutableArray<Diagnostic>> Analyze(Document document, bool expectMaps = false)
     {

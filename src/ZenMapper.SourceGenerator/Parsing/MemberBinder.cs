@@ -14,6 +14,15 @@ internal sealed partial class ProfileSyntaxParser
         var props = d.Target.Canonical();
         var bindings = new List<MemberBindingPlan>();
         var converted = d.Convert != null || d.Converter != null || d.TryConverter != null;
+        EnumConversion? enumMap = null;
+        if (!converted && d.Source.TypeKind == TypeKind.Enum && d.Target.TypeKind == TypeKind.Enum)
+        {
+            enumMap = MatchEnum(d.Source, d.Target);
+            if (enumMap == null) issues.Add(new(3, site, $"Cannot match enum members of '{d.Source.Name}' to '{d.Target.Name}'. Use ConvertUsing."));
+            if (d.Projection && enumMap?.Arms != null) issues.Add(new(7, site, "An enum switch cannot be projected."));
+            d.Convert = enumMap?.Apply("source");
+            converted = true;
+        }
         var abstractTarget = d.Target.IsAbstract && d.Construct == null;
         if (d.Projection && (d.Before != null || d.After != null || d.Converter != null || d.TryConverter != null || d.Includes.Count != 0 ||
             d.Members.Values.Any(r => r.Resolver != null || r.Parse || r.Condition != null || r.Precondition != null) || d.Convert?.StartsWith("{", StringComparison.Ordinal) == true))
@@ -95,7 +104,7 @@ internal sealed partial class ProfileSyntaxParser
         return new(site, new(d.Source.Full(), d.Target.Full()), d.Source.Name, d.Target.Name, d.Source.IsValueType,
             d.Source.Visible() && d.Target.Visible(), abstractTarget, update, d.Patch, d.Try, d.Projection, d.Clone, d.Strict,
             d.Construct, d.Convert, d.Converter, d.TryConverter, d.Before, d.After, d.Base, d.Includes.ToArray(),
-            props.Select(p => p.Name).ToArray(), bindings.ToArray(), strategy);
+            props.Select(p => p.Name).ToArray(), bindings.ToArray(), strategy, Enum: enumMap);
     }
 
     private MappingStrategy ChooseMappingStrategy(Definition d, List<MemberBindingPlan> bindings,
@@ -135,16 +144,20 @@ internal sealed partial class ProfileSyntaxParser
 
     private bool CanSupply(Definition d, IParameterSymbol p, IPropertySymbol[] props, TypeMapPlanModel? forward)
     {
+        bool CanConvert(ITypeSymbol type) => MatchEnum(type.Unwrap(), p.Type.Unwrap()) != null ||
+            CollectionElements(type.Unwrap(), p.Type.Unwrap()) != null;
         var prop = props.FirstOrDefault(x => Same(x.Name, p.Name));
         if (d.Parameters.TryGetValue(p.Name, out var param) && param.From?.Body is ExpressionSyntax expr)
-            return model.ClassifyConversion(expr, p.Type).IsImplicit;
-        if (forward != null && prop != null && ReverseExpression(forward, prop.Name, prop.Type.Unwrap(), d.Source, out _) != null) return true;
+            return model.ClassifyConversion(expr, p.Type).IsImplicit ||
+                model.GetTypeInfo(expr).Type is { } type && CanConvert(type);
+        if (forward != null && prop != null && ReverseExpression(forward, prop.Name, prop.Type.Unwrap(), d.Source, out _, out _) != null) return true;
         if (prop != null && d.Members.TryGetValue(prop.Name, out var r) && !r.Ignore && r.From != null)
             return model.Compilation.ClassifyConversion(prop.Type, p.Type).IsImplicit;
         var path = d.Source.Path(p.Name);
         return path != null && (model.Compilation.ClassifyConversion(path.Last().MemberType(), p.Type).IsImplicit ||
             prop != null && SymbolEqualityComparer.Default.Equals(prop.Type, p.Type) &&
-            (d.Try || path.Last().MemberType().IsPatch() || p.Type.SpecialType == SpecialType.None));
+            (d.Try || path.Last().MemberType().IsPatch() || p.Type.SpecialType == SpecialType.None) ||
+            CanConvert(path.Last().MemberType()));
     }
 
     private MemberBindingPlan Resolve(Definition d, Site site, string name, ITypeSymbol target, int bit, int arg,
@@ -156,11 +169,16 @@ internal sealed partial class ProfileSyntaxParser
             rule?.Precondition, rule?.Condition, rule?.Substitute);
         if (rule?.Ignore == true) return b with { Kind = BindingKind.Ignored };
         if (rule?.Resolver != null) return b with { Kind = BindingKind.Resolver, Service = rule.Resolver };
-        if (rule?.From == null && forward != null && ReverseExpression(forward, name, underlying, d.Source, out var sensitive) is { } inverse)
-            return b with { Kind = BindingKind.Custom, Sensitive = sensitive, Expression = inverse, Projection = inverse };
         ITypeSymbol source;
         var maybeNull = false;
-        if (rule?.From is { } lambda)
+        if (rule?.From == null && forward != null &&
+            ReverseExpression(forward, name, underlying, d.Source, out var sensitive, out var direct) is { } inverse)
+        {
+            b = b with { Kind = BindingKind.Custom, Sensitive = sensitive, Expression = inverse, Projection = inverse };
+            if (direct == null) return b;
+            source = direct;
+        }
+        else if (rule?.From is { } lambda)
         {
             var expr = (ExpressionSyntax)lambda.Body;
             var info = model.GetTypeInfo(expr);
@@ -234,7 +252,7 @@ internal sealed partial class ProfileSyntaxParser
         b = b with { SourceNullable = maybeNull };
         if (rule?.Parse == true || d.Try && source.SpecialType == SpecialType.System_String && underlying.SpecialType != SpecialType.System_String)
         {
-            if (!d.Try) throw new Unsupported("TryParseFrom requires EnableTryMap().");
+            if (!d.Try) throw new Unsupported("TryParseFrom requires EnableTryMap().", d.Reverse ? null : site);
             if (b.Fallback != null) throw new Unsupported("Apply the fallback in the input selector before parsing.");
             return b with { Kind = BindingKind.Parse, Parse = ParseMethod(underlying), ErrorCode = rule?.Error ?? "Map.Parse" + underlying.Name };
         }
@@ -247,6 +265,17 @@ internal sealed partial class ProfileSyntaxParser
         if (d.Try && conversion.IsNumeric)
             return b with { Kind = BindingKind.Numeric, ErrorCode = "Map.Overflow" + underlying.Name, Parse = source.Unwrap().Full() };
         var from = source.Unwrap();
+        if (MatchEnum(from, underlying) is { } conversionPlan)
+        {
+            var fallible = d.Try && conversionPlan.Arms != null;
+            return b with
+            {
+                Kind = BindingKind.Enum,
+                Enum = conversionPlan,
+                Registered = new(new(from.Full(), underlying.Full()), BindingKind.Nested),
+                ErrorCode = fallible ? "Map.Enum" + underlying.Name : null
+            };
+        }
         if (d.Clone && SymbolEqualityComparer.Default.Equals(from, underlying))
         {
             var element = from switch
@@ -267,37 +296,98 @@ internal sealed partial class ProfileSyntaxParser
         }
         if (from is IArrayTypeSymbol sa && underlying is IArrayTypeSymbol da && sa.Rank == 1 && da.Rank == 1)
             return b with { Kind = BindingKind.Array, Nested = new(sa.ElementType.Full(), da.ElementType.Full()) };
-        if (from is INamedTypeSymbol fs && underlying is INamedTypeSymbol ft && fs.IsGenericType && ft.IsGenericType)
+        if (from is INamedTypeSymbol fs && underlying is INamedTypeSymbol ft &&
+            fs.OriginalDefinition.Full() == "global::System.Collections.Generic.Dictionary<TKey, TValue>" &&
+            ft.OriginalDefinition.Full() == fs.OriginalDefinition.Full() && fs.TypeArguments[0].Full() == ft.TypeArguments[0].Full())
+            return b with { Kind = BindingKind.Dictionary, Nested = new(fs.TypeArguments[1].Full(), ft.TypeArguments[1].Full()) };
+        if (CollectionElements(from, underlying) is { } items)
         {
-            if (fs.OriginalDefinition.Full() == "global::System.Collections.Generic.Dictionary<TKey, TValue>" &&
-                ft.OriginalDefinition.Full() == fs.OriginalDefinition.Full() && fs.TypeArguments[0].Full() == ft.TypeArguments[0].Full())
-                return b with { Kind = BindingKind.Dictionary, Nested = new(fs.TypeArguments[1].Full(), ft.TypeArguments[1].Full()) };
-            if (ft.OriginalDefinition.Full() is "global::System.Collections.Generic.List<T>" or
-                "global::System.Collections.Generic.IReadOnlyList<T>" or "global::System.Collections.Generic.IList<T>" &&
-                fs.TypeArguments.Length == 1 && fs.AllInterfaces.Append(fs).Any(x => x.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T))
-                return b with
-                {
-                    Kind = fs.OriginalDefinition.Full() == "global::System.Collections.Generic.List<T>" ? BindingKind.List : BindingKind.Enumerable,
-                    Nested = new(fs.TypeArguments[0].Full(), ft.TypeArguments[0].Full())
-                };
+            var kind = underlying is IArrayTypeSymbol ? BindingKind.EnumerableToArray :
+                from.OriginalDefinition.Full() == "global::System.Collections.Generic.List<T>" ? BindingKind.List : BindingKind.Enumerable;
+            var pair = new Pair(items.Source.Full(), items.Target.Full());
+            if (SymbolEqualityComparer.Default.Equals(items.Source, items.Target) && !d.Clone)
+            {
+                b = b with { Registered = new(pair, kind) };
+                return conversion.IsImplicit ? b : b with { Kind = BindingKind.CopyCollection, Parse = underlying is IArrayTypeSymbol ? "ToArray" : "ToList" };
+            }
+            return b with { Kind = kind, Nested = pair };
         }
         return b with { Kind = BindingKind.Nested, Nested = new(from.Full(), underlying.Full()) };
     }
 
-    private static string? ReverseExpression(TypeMapPlanModel forward, string name, ITypeSymbol underlying, ITypeSymbol source, out bool sensitive)
+    private static (ITypeSymbol Source, ITypeSymbol Target)? CollectionElements(ITypeSymbol source, ITypeSymbol target)
     {
+        var item = target switch
+        {
+            IArrayTypeSymbol { Rank: 1 } array => array.ElementType,
+            INamedTypeSymbol { IsGenericType: true } named when named.OriginalDefinition.Full() is
+                "global::System.Collections.Generic.List<T>" or "global::System.Collections.Generic.IReadOnlyList<T>" or
+                "global::System.Collections.Generic.IList<T>" or "global::System.Collections.Generic.IEnumerable<T>" or
+                "global::System.Collections.Generic.IReadOnlyCollection<T>" or "global::System.Collections.Generic.ICollection<T>"
+                    => named.TypeArguments[0],
+            _ => null
+        };
+        if (item == null) return null;
+        if (source is IArrayTypeSymbol { Rank: 1 } input) return (input.ElementType, item);
+        if (source is not INamedTypeSymbol { IsGenericType: true } type) return null;
+        var sequences = type.AllInterfaces.Append(type)
+            .Where(x => x.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T).ToArray();
+        return sequences.Length == 1 ? (sequences[0].TypeArguments[0], item) : null;
+    }
+
+    private static EnumConversion? MatchEnum(ITypeSymbol source, ITypeSymbol target)
+    {
+        if (source is not INamedTypeSymbol { EnumUnderlyingType: { } from } ||
+            target is not INamedTypeSymbol { EnumUnderlyingType: { } to }) return null;
+        var fields = source.GetMembers().OfType<IFieldSymbol>().Where(f => f.HasConstantValue).ToArray();
+        var names = target.GetMembers().OfType<IFieldSymbol>().Where(f => f.HasConstantValue).ToDictionary(f => f.Name, StringComparer.Ordinal);
+        if (fields.Length == 0) return null;
+        var cast = SymbolEqualityComparer.Default.Equals(from, to) && fields.Length == names.Count;
+        var values = new Dictionary<object, object>();
+        var targets = new HashSet<object>();
+        var arms = new List<string>();
+        foreach (var field in fields)
+        {
+            if (!names.TryGetValue(field.Name, out var match)) return null;
+            var key = field.ConstantValue!;
+            var value = match.ConstantValue!;
+            cast &= key.Equals(value);
+            if (values.TryGetValue(key, out var previous))
+            {
+                if (!previous.Equals(value)) return null;
+                continue;
+            }
+            if (!targets.Add(value)) return null;
+            values.Add(key, value);
+            arms.Add($"{source.Full()}.{field.Name.Id()} => {target.Full()}.{field.Name.Id()}, ");
+        }
+        return new(target.Full(), cast ? null : string.Concat(arms));
+    }
+
+    private string? ReverseExpression(TypeMapPlanModel forward, string name, ITypeSymbol underlying, ITypeSymbol source,
+        out bool sensitive, out ITypeSymbol? direct)
+    {
+        bool CanRead(string member, ITypeSymbol target) => source.Path(member)?.Last().MemberType() is { } type &&
+            model.Compilation.ClassifyConversion(type, target).IsImplicit;
+        direct = null;
         var paths = forward.Bindings.AsImmutableArray().Where(b => b.Kind != BindingKind.Ignored && b.Condition == null && b.Precondition == null &&
             b.Fallback == null && b.PatchType == null).Select(b => (b.Name, Path: b.Expression.Replace("?.", ".").Split('.')))
             .Where(x => x.Path.Length >= 2 && x.Path[0] == "source" && x.Path[1] == name.Id()).ToArray();
         sensitive = paths.Any(x => source.Path(x.Name)?.Any(Symbols.Sensitive) == true);
         string expr;
-        if (paths.Length == 1 && paths[0].Path.Length == 2) expr = "source." + paths[0].Name.Id();
+        if (paths.Length == 1 && paths[0].Path.Length == 2)
+        {
+            direct = source.Path(paths[0].Name)?.Last().MemberType();
+            expr = "source." + paths[0].Name.Id();
+        }
         else if (paths.Length > 0 && paths.All(x => x.Path.Length == 3 &&
-            underlying.Canonical().Any(p => p.Name.Id() == x.Path[2] && p.SetMethod?.DeclaredAccessibility == Accessibility.Public)))
+            underlying.Canonical().Any(p => p.Name.Id() == x.Path[2] && p.SetMethod?.DeclaredAccessibility == Accessibility.Public &&
+                CanRead(x.Name, p.Type))))
         {
             if (underlying is not INamedTypeSymbol type || paths.GroupBy(x => x.Path[2]).Any(g => g.Count() > 1)) return null;
             var ctor = type.InstanceConstructors.Where(c => c.DeclaredAccessibility == Accessibility.Public &&
-                c.Parameters.All(p => paths.Any(x => Same(x.Path[2], p.Name.Id())))).OrderByDescending(c => c.Parameters.Length).FirstOrDefault();
+                c.Parameters.All(p => paths.Any(x => Same(x.Path[2], p.Name.Id()) && CanRead(x.Name, p.Type))))
+                .OrderByDescending(c => c.Parameters.Length).FirstOrDefault();
             if (ctor == null) return null;
             var args = ctor.Parameters.Select(p => "source." + paths.First(x => Same(x.Path[2], p.Name.Id())).Name.Id());
             var fields = paths.Where(x => !ctor.Parameters.Any(p => Same(x.Path[2], p.Name.Id())))
