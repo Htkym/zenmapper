@@ -12,13 +12,20 @@ internal static partial class CompositionMapperEmitter
         var visibility = config.Public ? "public" : "internal";
         var services = routes.SelectMany(r => r.Services).Distinct().ToList();
         var interfaces = new List<string> { "global::ZenMapper.IMapper" };
-        foreach (var route in routes)
+        foreach (var route in routes.OrderByDescending(r => r.Dependencies.Count != 0))
         {
             var m = route.Map;
             var pair = $"<{m.Source}, {m.Target}>";
             interfaces.Add("global::ZenMapper.ITypedMapper" + pair);
+            if (m.CanUpdate) interfaces.Add("global::ZenMapper.ITypedUpdater" + pair);
+        }
+        foreach (var route in routes)
+            interfaces.Add($"global::ZenMapper.ITypedMapper<List<{route.Map.Source}>, List<{route.Map.Target}>>");
+        foreach (var route in routes)
+        {
+            var m = route.Map;
+            var pair = $"<{m.Source}, {m.Target}>";
             interfaces.Add("global::ZenMapper.ITypedBufferMapper" + pair);
-            interfaces.Add($"global::ZenMapper.ITypedMapper<List<{m.Source}>, List<{m.Target}>>");
             interfaces.Add($"global::ZenMapper.ITypedMapper<{m.Source}[], {m.Target}[]>");
             if (m.Patch)
             {
@@ -27,7 +34,6 @@ internal static partial class CompositionMapperEmitter
             }
             if (m.Projection) interfaces.Add("global::ZenMapper.ITypedProjector" + pair);
             if (m.TryMap) interfaces.Add("global::ZenMapper.ITypedFallibleMapper" + pair);
-            if (m.CanUpdate) interfaces.Add("global::ZenMapper.ITypedUpdater" + pair);
         }
         var ctor = services.Count == 0 ? "" : "(" + string.Join(", ", services.Select((type, i) => $"{type} service{i}")) + ")";
         code.Open($"{visibility} sealed partial class {name}{ctor} : {string.Join(",\n    ", interfaces)}");
